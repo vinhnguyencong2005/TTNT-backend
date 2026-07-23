@@ -9,6 +9,7 @@ const {
   QueryCommand,
   ScanCommand
 } = require('@aws-sdk/lib-dynamodb');
+const { queryWithCache, invalidateCache } = require('./services/cacheService');
 require('dotenv').config();
 
 // MySQL connection pool
@@ -90,6 +91,10 @@ module.exports = {
     const command = new QueryCommand(params);
     return docClient.send(command);
   },
+  queryCached: async (sql, values = [], ttlSeconds = 300) => {
+    return queryWithCache(pool, sql, values, ttlSeconds);
+  },
+  invalidateCache,
   scan: async (params) => {
     const command = new ScanCommand(params);
     return docClient.send(command);

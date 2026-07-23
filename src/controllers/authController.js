@@ -1,9 +1,7 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const User = require('../models/userModel');
-
-// JWT_SECRET đã được validate bắt buộc trong middleware/auth.js khi khởi động
-const JWT_SECRET = process.env.JWT_SECRET;
+const { getJwtSecret } = require('../services/secretService');
 
 exports.login = async (req, res, next) => {
   try {
@@ -23,6 +21,8 @@ exports.login = async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
+    const secret = await getJwtSecret();
+
     const token = jwt.sign(
       {
         sub: user.user_id,
@@ -30,7 +30,7 @@ exports.login = async (req, res, next) => {
         user_name: user.user_name,
         role: user.role
       },
-      JWT_SECRET,
+      secret,
       { expiresIn: '1h' }
     );
 

@@ -13,10 +13,12 @@
 
 set -euo pipefail
 
-ENDPOINT="${1:-http://localhost:8000}"
-REGION="ap-southeast-1"
-
-AWS_CMD="aws dynamodb --endpoint-url ${ENDPOINT} --region ${REGION}"
+# Check if targeting AWS directly vs local Docker endpoint
+if [[ "${1:-}" == "AWS" ]] || [[ "${1:-}" == "aws" ]]; then
+    AWS_CMD="aws dynamodb --region ${REGION}"
+else
+    AWS_CMD="aws dynamodb --endpoint-url ${ENDPOINT} --region ${REGION}"
+fi
 
 GREEN='\033[0;32m'
 CYAN='\033[0;36m'

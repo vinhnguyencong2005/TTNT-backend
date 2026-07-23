@@ -3,6 +3,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const { rateLimit } = require('express-rate-limit');
 const db = require('./db');
+const runMigration = require('./config/migrate');
 dotenv.config();
 
 const app = express();
@@ -17,21 +18,18 @@ app.use(cors({
 app.use(express.json());
 
 // Rate Limiting - chống brute-force & DDoS
-
-// Giới hạn NGHIÊM NGẶT cho các route xác thực (login/logout)
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // cửa sổ 15 phút
-  max: 10,                  // tối đa 10 lần thử mỗi 15 phút
+  windowMs: 15 * 60 * 1000,
+  max: 10,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Quá nhiều lần thử đăng nhập. Vui lòng thử lại sau 15 phút.' },
-  skipSuccessfulRequests: true, // chỉ đếm các request THẤT BẠI
+  skipSuccessfulRequests: true,
 });
 
-// Giới hạn chung cho toàn bộ API
 const generalLimiter = rateLimit({
-  windowMs: 60 * 1000, // cửa sổ 1 phút
-  max: 100,            // tối đa 100 request/phút/IP
+  windowMs: 60 * 1000,
+  max: 100,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.' },
@@ -60,7 +58,7 @@ const studentQuestionResponsesRouter = require('./routes/studentQuestionResponse
 const announcementsRouter = require('./routes/announcements');
 const codeExecutionRouter = require('./routes/codeExecution');
 
-app.use('/auth', authLimiter, authRouter); // 🔒 Strict rate limit cho login/logout
+app.use('/auth', authLimiter, authRouter);
 app.use('/users', usersRouter);
 app.use('/faculties', facultiesRouter);
 app.use('/semesters', semestersRouter);
@@ -100,14 +98,21 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
-  console.log(`Server listening on port ${PORT}`);
-  db.ping()
-    .then((result) => {
-      const tableCount = result.TableNames?.length ?? 0;
-      console.log(`DynamoDB connection OK. Tables found: ${tableCount}`);
-    })
-    .catch((err) => {
-      console.error('DynamoDB connection failed:', err.message);
-    });
-});
+async function startServer() {
+  // Run MySQL schema migration before starting server
+  await runMigration();
+
+  app.listen(PORT, () => {
+    console.log(`Server listening on port ${PORT}`);
+    db.ping()
+      .then((result) => {
+        const tableCount = result.TableNames?.length ?? 0;
+        console.log(`DynamoDB connection OK. Tables found: ${tableCount}`);
+      })
+      .catch((err) => {
+        console.error('DynamoDB connection failed:', err.message);
+      });
+  });
+}
+
+startServer();
