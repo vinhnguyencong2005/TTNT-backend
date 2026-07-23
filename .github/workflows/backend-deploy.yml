@@ -16,10 +16,16 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
-          username: ec2-user
+          username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
-            cd /home/ec2-user/app
-            git pull origin main
+            mkdir -p /home/ubuntu/app
+            cd /home/ubuntu/app
+            if [ -d ".git" ]; then
+              git pull origin main
+            else
+              git clone https://github.com/${{ github.repository }}.git .
+            fi
             npm ci --production
-            pm2 restart app
+            pm2 restart app || pm2 start src/index.js --name "app"
+            pm2 save
