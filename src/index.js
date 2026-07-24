@@ -8,6 +8,7 @@ const runMigration = require('./config/migrate');
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 const corsOrigin = process.env.CORS_ORIGIN
   ? (process.env.CORS_ORIGIN.includes(',') ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()) : process.env.CORS_ORIGIN)
   : '*';
