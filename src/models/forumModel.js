@@ -22,7 +22,7 @@ const Forum = {
       ExpressionAttributeNames: { '#entity': 'entity_type' },
       ExpressionAttributeValues: { ':entity': 'FORUM' }
     });
-    const item = (result.Items || []).find((entry) => entry.forum_id === Number(id));
+    const item = (result.Items || []).find((entry) => String(entry.forum_id) === String(id));
     if (!item) return null;
     return { forum_id: item.forum_id, chapter_id: item.chapter_id, title: item.title, description: item.description };
   },
@@ -64,6 +64,49 @@ const Forum = {
     if (!existing) return false;
     await db.del({ TableName: TABLE_NAME, Key: { PK: `CHAPTER#${existing.chapter_id}`, SK: `FORUM#${id}` } });
     return true;
+  },
+
+  async getClassIdByChapterId(chapterId) {
+    if (!chapterId) return null;
+    try {
+      const result = await db.query({
+        TableName: 'ClassContent',
+        IndexName: 'ChapterLookupIndex',
+        KeyConditionExpression: 'GSI1PK = :pk',
+        ExpressionAttributeValues: {
+          ':pk': `CHAPTER#${chapterId}`
+        }
+      });
+      const item = (result.Items || []).find(entry => entry.class_id != null);
+      return item ? item.class_id : null;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async checkClassAccess(classId, userId) {
+    if (!classId || !userId) return true; // If class_id is missing, default to allow for authenticated users
+    const [ownerRows] = await db.query('SELECT 1 FROM Classes WHERE class_id = ? AND owner_id = ?', [classId, userId]);
+    if (ownerRows.length > 0) return true;
+
+    const [studentRows] = await db.query('SELECT 1 FROM Student_in_class WHERE class_id = ? AND student_id = ?', [classId, userId]);
+    return studentRows.length > 0;
+  },
+
+  async canUserAccess(forumId, userId) {
+    if (!forumId || !userId) return false;
+    const forum = await this.findById(forumId);
+    if (!forum || !forum.chapter_id) return false;
+    const classId = await this.getClassIdByChapterId(forum.chapter_id);
+    if (!classId) return false;
+    return this.checkClassAccess(classId, userId);
+  },
+
+  async canUserAccessChapter(chapterId, userId) {
+    if (!chapterId || !userId) return false;
+    const classId = await this.getClassIdByChapterId(chapterId);
+    if (!classId) return false;
+    return this.checkClassAccess(classId, userId);
   }
 };
 

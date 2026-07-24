@@ -31,7 +31,7 @@ const ForumPost = {
       ExpressionAttributeNames: { '#entity': 'entity_type' },
       ExpressionAttributeValues: { ':entity': 'CONVERSATION' }
     });
-    const item = (result.Items || []).find((entry) => entry.conversation_id === Number(id));
+    const item = (result.Items || []).find((entry) => String(entry.conversation_id) === String(id));
     if (!item) return null;
     return {
       post_id: item.conversation_id,
@@ -190,6 +190,63 @@ const ForumPost = {
       }
     });
     return true;
+  },
+
+  async getClassIdByChapterId(chapterId) {
+    if (!chapterId) return null;
+    try {
+      const result = await db.query({
+        TableName: 'ClassContent',
+        IndexName: 'ChapterLookupIndex',
+        KeyConditionExpression: 'GSI1PK = :pk',
+        ExpressionAttributeValues: {
+          ':pk': `CHAPTER#${chapterId}`
+        }
+      });
+      const item = (result.Items || []).find(entry => entry.class_id != null);
+      return item ? item.class_id : null;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async checkClassAccess(classId, userId) {
+    if (!classId || !userId) return true; // Default allow for authenticated users if classId unlinked
+    const [ownerRows] = await db.query('SELECT 1 FROM Classes WHERE class_id = ? AND owner_id = ?', [classId, userId]);
+    if (ownerRows.length > 0) return true;
+
+    const [studentRows] = await db.query('SELECT 1 FROM Student_in_class WHERE class_id = ? AND student_id = ?', [classId, userId]);
+    return studentRows.length > 0;
+  },
+
+  async getForumById(forumId) {
+    if (!forumId) return null;
+    const result = await db.query({
+      TableName: TABLE_NAME,
+      IndexName: 'EntityTypeIndex',
+      KeyConditionExpression: '#entity = :entity',
+      ExpressionAttributeNames: { '#entity': 'entity_type' },
+      ExpressionAttributeValues: { ':entity': 'FORUM' }
+    });
+    const item = (result.Items || []).find((entry) => String(entry.forum_id) === String(forumId));
+    if (!item) return null;
+    return { forum_id: item.forum_id, chapter_id: item.chapter_id, title: item.title, description: item.description };
+  },
+
+  async canUserAccessForum(forumId, userId) {
+    if (!forumId || !userId) return false;
+    const forum = await this.getForumById(forumId);
+    if (!forum || !forum.chapter_id) return false;
+    const classId = await this.getClassIdByChapterId(forum.chapter_id);
+    if (!classId) return false;
+    return this.checkClassAccess(classId, userId);
+  },
+
+  async canUserAccessConversation(conversationId, userId) {
+    if (!conversationId || !userId) return false;
+    const post = await this.findById(conversationId);
+    if (!post || !post.forum_id) return false;
+    return this.canUserAccessForum(post.forum_id, userId);
   }
 };
 

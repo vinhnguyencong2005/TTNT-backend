@@ -53,14 +53,13 @@ const Quiz = {
   },
 
   async findById(id) {
-    // Dùng scan với filter để tìm quiz theo quiz_id
     const result = await db.scan({
       TableName: TABLE_NAME,
-      FilterExpression: '#entity = :entity AND quiz_id = :qid',
+      FilterExpression: '#entity = :entity',
       ExpressionAttributeNames: { '#entity': 'entity_type' },
-      ExpressionAttributeValues: { ':entity': 'QUIZ', ':qid': Number(id) }
+      ExpressionAttributeValues: { ':entity': 'QUIZ' }
     });
-    return (result.Items || [])[0] || null;
+    return (result.Items || []).find(item => String(item.quiz_id) === String(id)) || null;
   },
 
   async create({ quiz_id, chapter_id, class_id, title, max_entry, open_time, deadline_time, total_score, time_limit, shuffle_questions, shuffleQuestions, show_answers_mode }) {
