@@ -15,6 +15,7 @@
 set -euo pipefail
 
 ENDPOINT="${1:-http://localhost:8000}"
+<<<<<<< HEAD
 REGION="${AWS_REGION:-us-east-1}"
 
 # Check if targeting AWS directly vs local Docker endpoint

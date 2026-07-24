@@ -163,6 +163,48 @@ CREATE TABLE Student_Question_Response (
 );
 
 -- ============================================================
+-- Bảng: SystemAnnouncements
+-- Thông báo toàn hệ thống do Admin tạo, hiển thị cho giảng viên
+-- ============================================================
+
+CREATE TABLE SystemAnnouncements (
+    announcement_id INT          AUTO_INCREMENT,
+    title           VARCHAR(255) NOT NULL,
+    content         TEXT         NOT NULL,
+    author_id       INT          NULL COMMENT 'user_id của admin tạo thông báo',
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (announcement_id),
+    FOREIGN KEY (author_id) REFERENCES Users(user_id) ON DELETE SET NULL,
+    INDEX idx_sa_created_at (created_at DESC)
+);
+
+-- ============================================================
+-- Bảng: SupportTickets
+-- Phiếu yêu cầu hỗ trợ của giảng viên gửi lên Admin
+-- ============================================================
+
+CREATE TABLE SupportTickets (
+    ticket_id   INT           AUTO_INCREMENT,
+    teacher_id  INT           NOT NULL COMMENT 'user_id của giảng viên gửi yêu cầu',
+    ticket_type VARCHAR(100)  NOT NULL COMMENT 'Loại yêu cầu',
+    content     TEXT          NOT NULL COMMENT 'Nội dung chi tiết yêu cầu',
+    status      ENUM(
+        'Chờ xử lý',
+        'Đang xử lý',
+        'Đã xử lý',
+        'Từ chối'
+    )                         NOT NULL DEFAULT 'Chờ xử lý',
+    admin_note  TEXT          NULL     COMMENT 'Ghi chú phản hồi của Admin',
+    created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (ticket_id),
+    FOREIGN KEY (teacher_id) REFERENCES Users(user_id) ON DELETE CASCADE,
+    INDEX idx_st_teacher_id (teacher_id),
+    INDEX idx_st_status (status),
+    INDEX idx_st_created_at (created_at DESC)
+);
+
+-- ============================================================
 -- INSERT SAMPLE DATA
 -- ============================================================
 
@@ -231,3 +273,4 @@ INSERT INTO StudentRequests (student_id, request_code, reason, location, status,
 VALUES
     (1001, 'REQ849201', 'Xin hoãn nghĩa vụ quân sự', 'Cơ sở 1', 'Đang xử lý', NOW()),
     (1001, 'REQ102934', 'Bổ túc hồ sơ cho cơ quan nơi cha/mẹ làm việc', 'Cơ sở 2', 'Đã xử lý', '2026-01-10 10:00:00');
+
