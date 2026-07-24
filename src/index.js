@@ -57,6 +57,8 @@ const quizEntriesRouter = require('./routes/quizEntries');
 const studentQuestionResponsesRouter = require('./routes/studentQuestionResponses');
 const announcementsRouter = require('./routes/announcements');
 const codeExecutionRouter = require('./routes/codeExecution');
+const systemAnnouncementsRouter = require('./routes/systemAnnouncements');
+const supportTicketsRouter = require('./routes/supportTickets');
 
 app.use('/auth', authLimiter, authRouter);
 app.use('/users', usersRouter);
@@ -77,6 +79,8 @@ app.use('/question-options', questionOptionsRouter);
 app.use('/quiz-entries', quizEntriesRouter);
 app.use('/student-question-responses', studentQuestionResponsesRouter);
 app.use('/announcements', announcementsRouter);
+app.use('/system-announcements', systemAnnouncementsRouter);
+app.use('/support-tickets', supportTicketsRouter);
 app.use('/code', codeExecutionRouter);
 
 app.get('/health', (req, res) => {

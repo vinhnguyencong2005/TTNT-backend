@@ -3,6 +3,9 @@ const router = express.Router();
 const controller = require('../controllers/materialController');
 const authMiddleware = require('../middleware/auth');
 
+// POST /materials/presigned-url — Sinh S3 presigned URL để Frontend upload trực tiếp lên S3
+router.post('/presigned-url', authMiddleware, controller.getPresignedUrl);
+
 // GET /materials?chapter_id=xxx — Lấy tất cả hoặc lọc theo chapter
 router.get('/', authMiddleware, controller.getAll);
 
