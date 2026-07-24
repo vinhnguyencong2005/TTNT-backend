@@ -11,7 +11,13 @@ const Forum = {
       ExpressionAttributeNames: { '#entity': 'entity_type' },
       ExpressionAttributeValues: { ':entity': 'FORUM' }
     });
-    return (result.Items || []).map(({ forum_id, chapter_id, title, description }) => ({ forum_id, chapter_id, title, description }));
+    return (result.Items || []).map(({ forum_id, chapter_id, class_id, title, forum_title, description }) => ({
+      forum_id,
+      chapter_id,
+      class_id,
+      title: title || forum_title,
+      description
+    }));
   },
 
   async findById(id) {
@@ -24,7 +30,13 @@ const Forum = {
     });
     const item = (result.Items || []).find((entry) => String(entry.forum_id) === String(id));
     if (!item) return null;
-    return { forum_id: item.forum_id, chapter_id: item.chapter_id, title: item.title, description: item.description };
+    return {
+      forum_id: item.forum_id,
+      chapter_id: item.chapter_id,
+      class_id: item.class_id,
+      title: item.title || item.forum_title,
+      description: item.description
+    };
   },
 
   async create({ forum_id, chapter_id, title, description }) {
@@ -96,9 +108,12 @@ const Forum = {
   async canUserAccess(forumId, userId) {
     if (!forumId || !userId) return false;
     const forum = await this.findById(forumId);
-    if (!forum || !forum.chapter_id) return false;
-    const classId = await this.getClassIdByChapterId(forum.chapter_id);
-    if (!classId) return false;
+    if (!forum) return false;
+    let classId = forum.class_id;
+    if (!classId && forum.chapter_id) {
+      classId = await this.getClassIdByChapterId(forum.chapter_id);
+    }
+    if (!classId) return true; // If class_id is not restricted, allow access to authenticated users
     return this.checkClassAccess(classId, userId);
   },
 

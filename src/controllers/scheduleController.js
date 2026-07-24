@@ -49,6 +49,7 @@ exports.getAll = async (req, res, next) => {
           if (cls) {
             return {
               ...item,
+              week: item.week || 1,
               course_name: cls.course_name || cls.course_code || `Khóa học ${cls.course_id}`,
               course_code: cls.course_code,
               class_code: cls.class_code
@@ -56,7 +57,10 @@ exports.getAll = async (req, res, next) => {
           }
         } catch (_) {}
       }
-      return item;
+      return {
+        ...item,
+        week: item.week || 1
+      };
     }));
 
     res.json(enrichedItems);
@@ -88,6 +92,7 @@ exports.getMySchedule = async (req, res, next) => {
           if (cls) {
             return {
               ...item,
+              week: item.week || 1,
               course_name: cls.course_name || cls.course_code || `Khóa học ${cls.course_id}`,
               course_code: cls.course_code,
               class_code: cls.class_code
@@ -95,7 +100,10 @@ exports.getMySchedule = async (req, res, next) => {
           }
         } catch (_) {}
       }
-      return item;
+      return {
+        ...item,
+        week: item.week || 1
+      };
     }));
 
     res.json(enrichedItems);
