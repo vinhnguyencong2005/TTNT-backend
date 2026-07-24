@@ -1,5 +1,6 @@
 const Material = require('../models/materialModel');
 const Chapter = require('../models/chapterModel');
+const { generatePresignedUploadUrl } = require('../services/s3Service');
 
 const getAuthenticatedUserId = (req) => {
   const user = req.user || {};
@@ -18,6 +19,29 @@ const requireAuthenticatedUser = (req, res) => {
     return null;
   }
   return currentUserId;
+};
+
+// POST /materials/presigned-url — Sinh S3 presigned URL để Frontend upload trực tiếp lên S3 (0% pass-through backend)
+exports.getPresignedUrl = async (req, res, next) => {
+  try {
+    const currentUserId = requireAuthenticatedUser(req, res);
+    if (!currentUserId) return;
+
+    const userRole = String(getAuthenticatedUserRole(req));
+    if (userRole !== '2' && userRole !== '3') {
+      return res.status(403).json({ error: 'Only lecturers and admins can upload materials' });
+    }
+
+    const { fileName, fileType } = req.body;
+    if (!fileName) {
+      return res.status(400).json({ error: 'fileName là bắt buộc' });
+    }
+
+    const presignedData = await generatePresignedUploadUrl(fileName, fileType);
+    res.json(presignedData);
+  } catch (err) {
+    next(err);
+  }
 };
 
 // GET /materials — Lấy tất cả materials, hoặc lọc theo ?chapter_id=
