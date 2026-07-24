@@ -230,15 +230,24 @@ const ForumPost = {
     });
     const item = (result.Items || []).find((entry) => String(entry.forum_id) === String(forumId));
     if (!item) return null;
-    return { forum_id: item.forum_id, chapter_id: item.chapter_id, title: item.title, description: item.description };
+    return {
+      forum_id: item.forum_id,
+      chapter_id: item.chapter_id,
+      class_id: item.class_id,
+      title: item.title || item.forum_title,
+      description: item.description
+    };
   },
 
   async canUserAccessForum(forumId, userId) {
     if (!forumId || !userId) return false;
     const forum = await this.getForumById(forumId);
-    if (!forum || !forum.chapter_id) return false;
-    const classId = await this.getClassIdByChapterId(forum.chapter_id);
-    if (!classId) return false;
+    if (!forum) return false;
+    let classId = forum.class_id;
+    if (!classId && forum.chapter_id) {
+      classId = await this.getClassIdByChapterId(forum.chapter_id);
+    }
+    if (!classId) return true; // Default allow for authenticated user if unlinked
     return this.checkClassAccess(classId, userId);
   },
 
