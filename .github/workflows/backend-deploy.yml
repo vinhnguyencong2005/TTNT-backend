@@ -1,4 +1,4 @@
-name: Backend Deploy to EC2 via SSH
+name: Backend Deploy via S3 & AWS SSM (Zero SSH / Private EC2)
 
 on:
   push:
@@ -12,20 +12,34 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Deploy to EC2 via SSH
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Create Zip Package
+        run: |
+          zip -r backend.zip . -x ".git/*" "node_modules/*"
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ubuntu
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            mkdir -p /home/ubuntu/app
-            cd /home/ubuntu/app
-            if [ -d ".git" ]; then
-              git pull origin main
-            else
-              git clone https://github.com/${{ github.repository }}.git .
-            fi
-            npm ci --production
-            pm2 restart app || pm2 start src/index.js --name "app"
-            pm2 save
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Upload Deployment Zip to S3
+        run: |
+          aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
+
+      - name: Trigger SSM Run Command on Private EC2 Instances
+        run: |
+          aws ssm send-command \
+            --targets "Key=tag:Name,Values=app-server-1,app-server-2" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploying backend package from S3" \
+            --parameters 'commands=[
+              "mkdir -p /home/ubuntu/app",
+              "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip",
+              "unzip -o /tmp/backend.zip -d /home/ubuntu/app",
+              "cd /home/ubuntu/app",
+              "chown -R ubuntu:ubuntu /home/ubuntu/app",
+              "sudo -u ubuntu bash -c \"export PATH=\$PATH:/usr/local/bin:/usr/bin; cd /home/ubuntu/app && npm ci --production && pm2 restart app || pm2 start src/index.js --name app\"",
+              "sudo -u ubuntu bash -c \"export PATH=\$PATH:/usr/local/bin:/usr/bin; pm2 save\"",
+              "rm -f /tmp/backend.zip"
+            ]'
