@@ -4,7 +4,7 @@ const path = require('path');
 require('dotenv').config();
 
 const region = process.env.AWS_REGION || 'us-east-1';
-const bucketName = process.env.S3_BUCKET_NAME || 'lms-storage-bucket';
+const bucketName = process.env.S3_BUCKET_NAME || 'app-uploads-private-storage-agy';
 
 const clientConfig = {
   region

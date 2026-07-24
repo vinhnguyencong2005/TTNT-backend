@@ -39,10 +39,7 @@ exports.getPresignedUrl = async (req, res, next) => {
       return res.status(400).json({ error: 'fileName là bắt buộc' });
     }
 
-    // Nếu không cấu hình AWS credentials trong .env -> Trả về cờ isLocal để Frontend dùng upload-local
-    if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY) {
-      return res.json({ isLocal: true });
-    }
+    // S3 Presigned URL generated using S3Client (supports IAM Instance Profile natively)
 
     const presignedData = await generatePresignedUploadUrl(fileName, fileType);
     res.json(presignedData);
