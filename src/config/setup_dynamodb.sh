@@ -24,7 +24,7 @@ set -euo pipefail
 # Configuration
 # =============================================================================
 ENDPOINT="${1:-http://localhost:8000}"
-REGION="ap-southeast-1"  # Change this to your desired AWS region if needed
+REGION="us-east-1"
 
 AWS_CMD="aws dynamodb --endpoint-url ${ENDPOINT} --region ${REGION}"
 

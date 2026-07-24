@@ -1,4 +1,4 @@
-const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const path = require('path');
 require('dotenv').config();
@@ -61,8 +61,25 @@ async function generatePresignedDownloadUrl(key, expiresInSeconds = 3600) {
   return getSignedUrl(s3Client, command, { expiresIn: expiresInSeconds });
 }
 
+/**
+ * Deletes an S3 Object by key.
+ */
+async function deleteS3Object(key) {
+  if (!key) return;
+  try {
+    const command = new DeleteObjectCommand({
+      Bucket: bucketName,
+      Key: key
+    });
+    await s3Client.send(command);
+  } catch (err) {
+    console.warn('Lỗi xóa object từ S3:', err.message);
+  }
+}
+
 module.exports = {
   s3Client,
   generatePresignedUploadUrl,
-  generatePresignedDownloadUrl
+  generatePresignedDownloadUrl,
+  deleteS3Object
 };

@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
+const path = require('path');
 const { rateLimit } = require('express-rate-limit');
 const db = require('./db');
 const runMigration = require('./config/migrate');
@@ -15,21 +16,28 @@ app.use(cors({
   origin: corsOrigin,
   credentials: true
 }));
-app.use(express.json());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// Serve static uploads directory for local file storage fallback
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // Rate Limiting - chống brute-force & DDoS
+
+// Giới hạn NGHIÊM NGẶT cho các route xác thực (login/logout)
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
+  windowMs: 15 * 60 * 1000, // cửa sổ 15 phút
+  max: 10,                  // tối đa 10 lần thử mỗi 15 phút
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Quá nhiều lần thử đăng nhập. Vui lòng thử lại sau 15 phút.' },
-  skipSuccessfulRequests: true,
+  skipSuccessfulRequests: true, // chỉ đếm các request THẤT BẠI
 });
 
+// Giới hạn chung cho toàn bộ API
 const generalLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 100,
+  windowMs: 60 * 1000, // cửa sổ 1 phút
+  max: 100,            // tối đa 100 request/phút/IP
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.' },
@@ -60,7 +68,7 @@ const codeExecutionRouter = require('./routes/codeExecution');
 const systemAnnouncementsRouter = require('./routes/systemAnnouncements');
 const supportTicketsRouter = require('./routes/supportTickets');
 
-app.use('/auth', authLimiter, authRouter);
+app.use('/auth', authLimiter, authRouter); // 🔒 Strict rate limit cho login/logout
 app.use('/users', usersRouter);
 app.use('/faculties', facultiesRouter);
 app.use('/semesters', semestersRouter);
@@ -120,3 +128,4 @@ async function startServer() {
 }
 
 startServer();
+

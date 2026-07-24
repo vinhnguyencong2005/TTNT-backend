@@ -1,6 +1,8 @@
+const fs = require('fs');
+const path = require('path');
 const Material = require('../models/materialModel');
 const Chapter = require('../models/chapterModel');
-const { generatePresignedUploadUrl } = require('../services/s3Service');
+const { generatePresignedUploadUrl, deleteS3Object } = require('../services/s3Service');
 
 const getAuthenticatedUserId = (req) => {
   const user = req.user || {};
@@ -37,8 +39,53 @@ exports.getPresignedUrl = async (req, res, next) => {
       return res.status(400).json({ error: 'fileName là bắt buộc' });
     }
 
+    // Nếu không cấu hình AWS credentials trong .env -> Trả về cờ isLocal để Frontend dùng upload-local
+    if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY) {
+      return res.json({ isLocal: true });
+    }
+
     const presignedData = await generatePresignedUploadUrl(fileName, fileType);
     res.json(presignedData);
+  } catch (err) {
+    console.warn('Lỗi sinh S3 presigned URL, chuyển sang mode local:', err.message);
+    res.json({ isLocal: true });
+  }
+};
+
+// POST /materials/upload-local — Upload file trực tiếp lưu vào server local disk (dành cho chạy local không có S3)
+exports.uploadLocal = async (req, res, next) => {
+  try {
+    const currentUserId = requireAuthenticatedUser(req, res);
+    if (!currentUserId) return;
+
+    const userRole = String(getAuthenticatedUserRole(req));
+    if (userRole !== '2' && userRole !== '3') {
+      return res.status(403).json({ error: 'Only lecturers and admins can upload materials' });
+    }
+
+    const { fileName, fileData } = req.body;
+    if (!fileName || !fileData) {
+      return res.status(400).json({ error: 'fileName và fileData là bắt buộc' });
+    }
+
+    const uploadsDir = path.join(__dirname, '../../uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const ext = path.extname(fileName || '');
+    const timestamp = Date.now();
+    const safeName = `${timestamp}_${Math.random().toString(36).substring(2, 8)}${ext}`;
+    const filePath = path.join(uploadsDir, safeName);
+
+    const base64Data = fileData.replace(/^data:.*?;base64,/, '');
+    fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+
+    const host = req.get('host');
+    const protocol = req.protocol;
+    const fileUrl = `${protocol}://${host}/uploads/${safeName}`;
+
+    res.json({ fileUrl, key: `uploads/${safeName}` });
   } catch (err) {
     next(err);
   }
@@ -181,6 +228,26 @@ exports.remove = async (req, res, next) => {
         if (!canAccess) {
           return res.status(403).json({ error: 'You are not the owner of this class' });
         }
+      }
+    }
+
+    // Xóa file thực tế trên đĩa server local hoặc trên S3 bucket
+    if (existing.content_link) {
+      try {
+        if (existing.content_link.includes('/uploads/')) {
+          const safeName = existing.content_link.split('/uploads/')[1];
+          if (safeName) {
+            const filePath = path.join(__dirname, '../../uploads', safeName);
+            if (fs.existsSync(filePath)) {
+              fs.unlinkSync(filePath);
+            }
+          }
+        } else if (existing.content_link.includes('materials/')) {
+          const key = `materials/${existing.content_link.split('materials/')[1]}`;
+          await deleteS3Object(key);
+        }
+      } catch (fileErr) {
+        console.warn('Lỗi xóa file đính kèm của material:', fileErr.message);
       }
     }
 

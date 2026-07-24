@@ -6,6 +6,9 @@ const authMiddleware = require('../middleware/auth');
 // POST /materials/presigned-url — Sinh S3 presigned URL để Frontend upload trực tiếp lên S3
 router.post('/presigned-url', authMiddleware, controller.getPresignedUrl);
 
+// POST /materials/upload-local — Tải file trực tiếp lưu vào local disk server (fallback khi không dùng S3)
+router.post('/upload-local', authMiddleware, controller.uploadLocal);
+
 // GET /materials?chapter_id=xxx — Lấy tất cả hoặc lọc theo chapter
 router.get('/', authMiddleware, controller.getAll);
 

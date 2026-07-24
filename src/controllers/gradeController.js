@@ -221,7 +221,7 @@ exports.saveBatchGrades = async (req, res, next) => {
       return res.status(403).json({ error: 'Chỉ giảng viên và admin mới có quyền cập nhật điểm.' });
     }
 
-    const { class_id, grades } = req.body;
+    const { class_id, grades, publish } = req.body;
     if (!class_id || !Array.isArray(grades)) {
       return res.status(400).json({ error: 'class_id và mảng grades là bắt buộc.' });
     }
@@ -230,6 +230,10 @@ exports.saveBatchGrades = async (req, res, next) => {
       if (g.student_id) {
         await Grade.upsertGrade(class_id, g.student_id, g);
       }
+    }
+
+    if (publish) {
+      await db.query('UPDATE Classes SET is_grades_published = true WHERE class_id = ?', [class_id]);
     }
 
     res.json({ success: true, message: 'Đã lưu điểm thành công!' });
