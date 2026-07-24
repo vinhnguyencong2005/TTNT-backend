@@ -134,10 +134,20 @@ const ClassItem = {
 
     let forums = [];
     let quizzes = [];
-    let posts = [];
 
+    // 1. Fetch Class-level Forums (PK = CLASS#id)
+    const classForumsRes = await db.query({
+      TableName: 'ForumData',
+      KeyConditionExpression: 'PK = :pk',
+      ExpressionAttributeValues: {
+        ':pk': `CLASS#${id}`
+      }
+    }).catch(() => ({ Items: [] }));
+
+    const classForumItems = (classForumsRes.Items || []).filter(entry => entry.entity_type === 'FORUM');
+
+    // 2. Fetch Chapter-level Forums & Quizzes in parallel
     if (chapterIds.length > 0) {
-      // Fetch forums and quizzes in parallel for all chapters
       const forumPromises = chapterIds.map(chapterId =>
         db.query({
           TableName: 'ForumData',
@@ -146,7 +156,7 @@ const ClassItem = {
             ':pk': `CHAPTER#${chapterId}`,
             ':sk_prefix': 'FORUM#'
           }
-        })
+        }).catch(() => ({ Items: [] }))
       );
 
       const quizPromises = chapterIds.map(chapterId =>
@@ -157,24 +167,27 @@ const ClassItem = {
             ':pk': `CHAPTER#${chapterId}`,
             ':sk_prefix': 'QUIZ#'
           }
-        })
+        }).catch(() => ({ Items: [] }))
       );
 
-      const [forumResults, quizResults] = await Promise.all([
+      const [chapterForumResults, quizResults] = await Promise.all([
         Promise.all(forumPromises),
         Promise.all(quizPromises)
       ]);
 
-      forums = forumResults.flatMap(result =>
-        (result.Items || [])
-          .filter(entry => entry.entity_type === 'FORUM')
-          .map(entry => ({
-            forum_id: entry.forum_id,
-            chapter_id: entry.chapter_id,
-            title: entry.title,
-            description: entry.description
-          }))
+      const chapterForumItems = chapterForumResults.flatMap(result =>
+        (result.Items || []).filter(entry => entry.entity_type === 'FORUM')
       );
+
+      const combinedForums = [...classForumItems, ...chapterForumItems];
+
+      forums = combinedForums.map(entry => ({
+        forum_id: entry.forum_id,
+        chapter_id: entry.chapter_id || (chapters[0] ? chapters[0].chapter_id : null),
+        class_id: entry.class_id || Number(id),
+        title: entry.title || entry.forum_title || `Diễn đàn thảo luận ${entry.forum_id}`,
+        description: entry.description || ''
+      }));
 
       quizzes = quizResults.flatMap(result =>
         (result.Items || [])
@@ -189,43 +202,17 @@ const ClassItem = {
             total_score: entry.total_score
           }))
       );
-
-      const forumIds = forums.map(f => f.forum_id);
-
-      if (forumIds.length > 0) {
-        // Fetch posts (conversations) in parallel for all forums using the ForumConversationsIndex GSI
-        const postPromises = forumIds.map(forumId =>
-          db.query({
-            TableName: 'ForumData',
-            IndexName: 'ForumConversationsIndex',
-            KeyConditionExpression: 'GSI1PK = :gsi1pk AND begins_with(GSI1SK, :gsi1sk)',
-            ExpressionAttributeValues: {
-              ':gsi1pk': `FORUM#${forumId}`,
-              ':gsi1sk': 'CONVERSATION#'
-            }
-          })
-        );
-
-        const postResults = await Promise.all(postPromises);
-
-        posts = postResults.flatMap(result =>
-          (result.Items || [])
-            .filter(entry => entry.entity_type === 'CONVERSATION')
-            .map(entry => ({
-              post_id: entry.conversation_id,
-              conversation_id: entry.conversation_id,
-              forum_id: entry.forum_id,
-              user_id: entry.user_id,
-              title: entry.title,
-              content: entry.content,
-              created_at: entry.created_at,
-              updated_at: entry.updated_at
-            }))
-        );
-      }
+    } else {
+      forums = classForumItems.map(entry => ({
+        forum_id: entry.forum_id,
+        chapter_id: entry.chapter_id || null,
+        class_id: entry.class_id || Number(id),
+        title: entry.title || entry.forum_title || `Diễn đàn thảo luận ${entry.forum_id}`,
+        description: entry.description || ''
+      }));
     }
 
-    return { chapters, materials, forums, quizzes, posts };
+    return { chapters, materials, forums, quizzes, posts: [] };
   }
 };
 
