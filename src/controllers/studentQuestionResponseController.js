@@ -165,7 +165,7 @@ exports.createBulk = async (req, res, next) => {
     if (!currentUserId) return;
 
     const { entry_id, responses } = req.body;
-    if (!entry_id || !responses || !Array.isArray(responses) || responses.length === 0) {
+    if (!entry_id || !responses || !Array.isArray(responses)) {
       return res.status(400).json({ error: 'entry_id và responses (array) là bắt buộc' });
     }
 
@@ -180,6 +180,10 @@ exports.createBulk = async (req, res, next) => {
 
     if (entry.entry_score !== null && entry.entry_score !== undefined) {
       return res.status(400).json({ error: 'Quiz entry này đã được nộp' });
+    }
+
+    if (responses.length === 0) {
+      return res.status(200).json({ success: true, count: 0 });
     }
 
     // Thêm entry_id vào từng response
