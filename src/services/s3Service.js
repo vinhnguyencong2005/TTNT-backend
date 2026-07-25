@@ -7,7 +7,9 @@ const region = process.env.AWS_REGION || 'us-east-1';
 const bucketName = process.env.S3_BUCKET_NAME || 'app-uploads-private-storage-agy';
 
 const clientConfig = {
-  region
+  region,
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED'
 };
 
 if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
@@ -31,8 +33,7 @@ async function generatePresignedUploadUrl(fileName, fileType) {
 
   const command = new PutObjectCommand({
     Bucket: bucketName,
-    Key: key,
-    ContentType: fileType || 'application/octet-stream'
+    Key: key
   });
 
   // Presigned URL valid for 15 minutes (900 seconds)
@@ -77,9 +78,30 @@ async function deleteS3Object(key) {
   }
 }
 
+/**
+ * Formats a content_link into a Presigned Download URL if it points to an S3 object.
+ */
+async function formatContentLink(contentLink) {
+  if (!contentLink) return contentLink;
+  if (contentLink.includes('materials/')) {
+    const rawKey = contentLink.split('materials/')[1];
+    if (rawKey) {
+      // Remove any existing presigned query params if stored
+      const cleanKey = `materials/${rawKey.split('?')[0]}`;
+      try {
+        return await generatePresignedDownloadUrl(cleanKey, 86400); // 24 hours valid
+      } catch (err) {
+        console.warn('Lỗi sinh presigned download URL:', err.message);
+      }
+    }
+  }
+  return contentLink;
+}
+
 module.exports = {
   s3Client,
   generatePresignedUploadUrl,
   generatePresignedDownloadUrl,
-  deleteS3Object
+  deleteS3Object,
+  formatContentLink
 };

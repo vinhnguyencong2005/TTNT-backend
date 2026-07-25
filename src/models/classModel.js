@@ -1,4 +1,5 @@
 const db = require('../db');
+const { formatContentLink } = require('../services/s3Service');
 
 const ClassItem = {
   async findAll() {
@@ -119,16 +120,18 @@ const ClassItem = {
         chapter_order: entry.chapter_order
       }));
 
-    const materials = (chaptersResult.Items || [])
-      .filter(entry => entry.entity_type === 'MATERIAL')
-      .map(entry => ({
-        material_id: entry.material_id,
-        chapter_id: entry.chapter_id,
-        class_id: entry.class_id,
-        material_type: entry.material_type,
-        title: entry.title,
-        content_link: entry.content_link
-      }));
+    const materials = await Promise.all(
+      (chaptersResult.Items || [])
+        .filter(entry => entry.entity_type === 'MATERIAL')
+        .map(async entry => ({
+          material_id: entry.material_id,
+          chapter_id: entry.chapter_id,
+          class_id: entry.class_id,
+          material_type: entry.material_type,
+          title: entry.title,
+          content_link: await formatContentLink(entry.content_link)
+        }))
+    );
 
     const chapterIds = chapters.map(c => c.chapter_id);
 

@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const Material = require('../models/materialModel');
 const Chapter = require('../models/chapterModel');
-const { generatePresignedUploadUrl, deleteS3Object } = require('../services/s3Service');
+const { generatePresignedUploadUrl, deleteS3Object, formatContentLink } = require('../services/s3Service');
 
 const getAuthenticatedUserId = (req) => {
   const user = req.user || {};
@@ -103,7 +103,14 @@ exports.getAll = async (req, res, next) => {
       items = await Material.findAll();
     }
 
-    res.json(items);
+    const formattedItems = await Promise.all(
+      items.map(async item => ({
+        ...item,
+        content_link: await formatContentLink(item.content_link)
+      }))
+    );
+
+    res.json(formattedItems);
   } catch (err) {
     next(err);
   }
@@ -130,6 +137,8 @@ exports.getById = async (req, res, next) => {
         }
       }
     }
+
+    item.content_link = await formatContentLink(item.content_link);
 
     res.json(item);
   } catch (err) {
