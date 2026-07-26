@@ -17,9 +17,9 @@
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
-ENDPOINT="${1:-}"
+ENDPOINT="${1:-http://localhost:8000}"
 
-if [[ "${ENDPOINT}" == "AWS" ]] || [[ "${ENDPOINT}" == "aws" ]] || [[ -z "${ENDPOINT}" ]]; then
+if [[ "${ENDPOINT}" == "AWS" ]] || [[ "${ENDPOINT}" == "aws" ]]; then
     AWS_CMD="aws dynamodb --region ${REGION}"
 else
     AWS_CMD="aws dynamodb --endpoint-url ${ENDPOINT} --region ${REGION}"
