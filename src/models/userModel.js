@@ -38,7 +38,7 @@ const User = {
   },
 
   async findClassesByUserId(userId) {
-    const [rows] = await db.query(
+    const [rows] = await db.queryCached(
       `SELECT DISTINCT c.class_id, c.class_code, c.course_id, c.owner_id, c.semester_id, c.max_student, c.current_student, c.is_grades_published, c.is_finalized,
               co.course_code, co.course_name, co.credit,
               s.semester_name,

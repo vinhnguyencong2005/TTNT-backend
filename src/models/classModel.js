@@ -3,7 +3,7 @@ const { formatContentLink } = require('../services/s3Service');
 
 const ClassItem = {
   async findAll() {
-    const [rows] = await db.query(
+    const [rows] = await db.queryCached(
       `SELECT c.class_id, c.class_code, c.course_id, c.owner_id, c.semester_id, c.max_student, c.current_student, c.is_grades_published, c.is_finalized,
               co.course_code, co.course_name, co.credit,
               s.semester_name,
@@ -19,7 +19,7 @@ const ClassItem = {
   },
 
   async findById(id) {
-    const [rows] = await db.query(
+    const [rows] = await db.queryCached(
       `SELECT c.class_id, c.class_code, c.course_id, c.owner_id, c.semester_id, c.max_student, c.current_student, c.is_grades_published, c.is_finalized,
               co.course_code, co.course_name, co.credit,
               f.falcuty_name
@@ -46,6 +46,7 @@ const ClassItem = {
 
   async create({ class_id, class_code, course_id, owner_id, semester_id, max_student, current_student, is_grades_published = false, is_finalized = false }) {
     const [result] = await db.query('INSERT INTO Classes (class_id, class_code, course_id, owner_id, semester_id, max_student, current_student, is_grades_published, is_finalized) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [class_id, class_code, course_id, owner_id || null, semester_id, max_student, current_student, is_grades_published, is_finalized]);
+    await db.invalidateCache();
     return result.insertId;
   },
 
@@ -68,11 +69,13 @@ const ClassItem = {
        WHERE class_id = ?`,
       [class_code, course_id, owner_id || null, semester_id, max_student, current_student, is_grades_published, is_finalized, id]
     );
+    await db.invalidateCache();
     return result.affectedRows > 0;
   },
 
   async remove(id) {
     const [result] = await db.query('DELETE FROM Classes WHERE class_id = ?', [id]);
+    await db.invalidateCache();
     return result.affectedRows > 0;
   },
 
@@ -100,6 +103,7 @@ const ClassItem = {
 
     await db.query('INSERT INTO Student_in_class (class_id, student_id) VALUES (?, ?)', [classId, studentId]);
     await db.query('UPDATE Classes SET current_student = current_student + 1 WHERE class_id = ?', [classId]);
+    await db.invalidateCache();
     return true;
   },
 
@@ -107,6 +111,7 @@ const ClassItem = {
     const [res] = await db.query('DELETE FROM Student_in_class WHERE class_id = ? AND student_id = ?', [classId, studentId]);
     if (res.affectedRows > 0) {
       await db.query('UPDATE Classes SET current_student = GREATEST(current_student - 1, 0) WHERE class_id = ?', [classId]);
+      await db.invalidateCache();
       return true;
     }
     return false;

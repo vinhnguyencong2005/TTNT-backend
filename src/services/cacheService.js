@@ -1,7 +1,7 @@
 const { createClient } = require('redis');
 const crypto = require('crypto');
 
-const redisHost = process.env.REDIS_HOST || 'localhost';
+const redisHost = process.env.REDIS_HOST || '127.0.0.1';
 const redisPort = process.env.REDIS_PORT || 6379;
 const redisUrl = process.env.REDIS_URL || `redis://${redisHost}:${redisPort}`;
 
