@@ -37,6 +37,14 @@ exports.getAll = async (req, res, next) => {
     let items;
     if (quiz_id) {
       items = await QuizEntry.findByQuizId(quiz_id);
+      items = await Promise.all(items.map(async (e) => {
+        const responses = await StudentQuestionResponse.findByEntryId(e.entry_id);
+        const hasUngraded = responses.some(r => r.achieved_score === null || r.achieved_score === undefined || String(r.achieved_score) === 'NaN');
+        return {
+          ...e,
+          has_ungraded: hasUngraded
+        };
+      }));
     } else {
       items = await QuizEntry.findAll();
     }
@@ -168,41 +176,41 @@ exports.update = async (req, res, next) => {
 exports.submit = async (req, res, next) => {
   try {
     const currentUserId = requireAuthenticatedUser(req, res);
-    if (!currentUserId) return;
-
-    const entry = await QuizEntry.findById(req.params.id);
-    if (!entry) return res.status(404).json({ error: 'Quiz entry not found' });
-
-    // Sinh viên chỉ nộp bài của mình
-    const userRole = String(getAuthenticatedUserRole(req));
-    if (userRole === '1' && String(entry.student_id) !== String(currentUserId)) {
-      return res.status(403).json({ error: 'You can only submit your own quiz' });
+    const { id } = req.params;
+    const userRole = req.user?.role ? String(req.user.role) : '1';
+    const entry = await QuizEntry.findById(id);
+    if (!entry) {
+      return res.status(404).json({ error: 'Không tìm thấy lượt làm bài này.' });
     }
 
-    // Đã có điểm rồi (đã nộp)
-    if (entry.entry_score !== null && entry.entry_score !== undefined) {
-      return res.status(400).json({ error: 'Quiz entry đã được nộp trước đó' });
-    }
-
-    // Kiểm tra thời gian làm bài phía server (1.4 & 5.5 - Server-side timer validation)
+    // Kiểm tra thời gian làm bài phía server (Chỉ kiểm tra nếu có giới hạn thời gian > 0)
     const quiz = await Quiz.findById(entry.quiz_id);
-    const timeLimitMinutes = Number(entry.time_limit || quiz?.time_limit || 30);
+    const timeLimitMinutes = Number(entry.time_limit ?? quiz?.time_limit ?? 0);
     const startTimeMs = new Date(entry.entry_start_time).getTime();
     const nowMs = Date.now();
     const gracePeriodMs = 2 * 60 * 1000; // 2 phút gia hạn cho độ trễ mạng khi auto-submit
-    if (userRole === '1' && nowMs > (startTimeMs + timeLimitMinutes * 60 * 1000 + gracePeriodMs)) {
-      return res.status(400).error ? res.status(400).json({ error: 'Thời gian làm bài thi đã quá hạn cho phép.' }) : res.status(400).json({ error: 'Thời gian làm bài thi đã quá hạn cho phép.' });
+    if (userRole === '1' && timeLimitMinutes > 0 && nowMs > (startTimeMs + timeLimitMinutes * 60 * 1000 + gracePeriodMs)) {
+      return res.status(400).json({ error: 'Thời gian làm bài thi đã quá hạn cho phép.' });
     }
 
-    const { responses } = req.body;
-    if (!responses || !Array.isArray(responses) || responses.length === 0) {
-      return res.status(400).json({ error: 'responses là bắt buộc và phải là mảng' });
-    }
+    const incomingResponses = Array.isArray(req.body.responses) ? req.body.responses : [];
 
     // Lấy tất cả câu hỏi của quiz để tính điểm
     const questions = await Question.findByQuizId(entry.quiz_id);
     const questionMap = {};
     questions.forEach(q => { questionMap[q.question_id] = q; });
+
+    // Tạo mảng responses hoàn chỉnh cho mọi câu hỏi (bổ sung mặc định nếu sinh viên chưa trả lời)
+    const responses = [...incomingResponses];
+    const respondedQIds = new Set(responses.map(r => String(r.question_id)));
+    questions.forEach(q => {
+      if (!respondedQIds.has(String(q.question_id))) {
+        responses.push({
+          question_id: q.question_id,
+          student_answer: q.question_type === 'CODE' ? (q.starter_code || q.s3_object_code || '') : ''
+        });
+      }
+    });
 
     // Tính điểm từng câu và chuẩn bị bulk insert
     const judge0Service = require('../services/judge0Service');
@@ -213,7 +221,10 @@ exports.submit = async (req, res, next) => {
 
       if (question) {
         const qType = (question.question_type || '').toUpperCase();
-        if ((qType === 'MULTIPLE_CHOICE' || qType === 'MCQ_SINGLE') && question.correct_answer_indexes) {
+        if (qType === 'ESSAY') {
+          // Tự luận (ESSAY) chờ giảng viên chấm thủ công
+          achieved = null;
+        } else if ((qType === 'MULTIPLE_CHOICE' || qType === 'MCQ_SINGLE') && question.correct_answer_indexes) {
           // Parse student answer array/value
           let rawStudent = r.student_answer;
           if (typeof rawStudent === 'string') {
@@ -250,7 +261,7 @@ exports.submit = async (req, res, next) => {
             }
           }
 
-          if (testCases.length > 0) {
+          if (Array.isArray(testCases) && testCases.length > 0) {
             try {
               const testResult = await judge0Service.executeBatchTestCases({
                 source_code: finalCode,
@@ -263,6 +274,8 @@ exports.submit = async (req, res, next) => {
             } catch (evalErr) {
               console.error('Lỗi chấm tự động bài tập Code:', evalErr);
             }
+          } else {
+            achieved = Number(question.question_score || 0);
           }
         }
         totalScore += achieved;

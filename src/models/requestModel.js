@@ -19,6 +19,63 @@ const StudentRequest = {
       [student_id, request_code, reason, location, status || 'Đang xử lý']
     );
     return result.insertId;
+  },
+
+  async findAllAdmin({ type, status } = {}) {
+    let sql = `
+      SELECT r.request_id, r.student_id, u.user_name AS student_name, u.email AS student_email,
+             r.request_code, r.request_code AS type, r.reason, r.location, r.status, r.created_at
+      FROM StudentRequests r
+      LEFT JOIN Users u ON r.student_id = u.user_id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (type && type.trim()) {
+      const cleanType = type.trim();
+      if (cleanType === 'IN_THE') {
+        sql += ` AND (r.request_code LIKE '%IN_THE%' OR r.reason LIKE '%[In thẻ SV]%')`;
+      } else if (cleanType === 'RUT_MON') {
+        sql += ` AND (r.request_code LIKE '%RUT_MON%' OR r.reason LIKE '%[Rút môn học]%')`;
+      } else if (cleanType === 'PHUC_KHAO') {
+        sql += ` AND (r.request_code LIKE '%PHUC_KHAO%' OR r.reason LIKE '%[Phúc khảo điểm]%')`;
+      } else if (cleanType === 'XN_SINHVIEN') {
+        sql += ` AND (r.request_code LIKE '%XN_SINHVIEN%' OR (r.reason NOT LIKE '%[In thẻ SV]%' AND r.reason NOT LIKE '%[Rút môn học]%' AND r.reason NOT LIKE '%[Phúc khảo điểm]%'))`;
+      } else {
+        sql += ` AND (r.request_code = ? OR r.request_code LIKE ? OR r.reason LIKE ?)`;
+        params.push(cleanType, `%${cleanType}%`, `%${cleanType}%`);
+      }
+    }
+
+    if (status && status.trim()) {
+      sql += ` AND r.status = ?`;
+      params.push(status.trim());
+    }
+
+    sql += ` ORDER BY r.created_at DESC`;
+
+    const [rows] = await db.query(sql, params);
+    return rows;
+  },
+
+  async updateStatus(id, newStatus) {
+    const [result] = await db.query(
+      `UPDATE StudentRequests SET status = ? WHERE request_id = ?`,
+      [newStatus, id]
+    );
+    return result.affectedRows > 0;
+  },
+
+  async findById(id) {
+    const [rows] = await db.query(
+      `SELECT r.request_id, r.student_id, u.user_name AS student_name, u.email AS student_email,
+              r.request_code, r.request_code AS type, r.reason, r.location, r.status, r.created_at
+       FROM StudentRequests r
+       LEFT JOIN Users u ON r.student_id = u.user_id
+       WHERE r.request_id = ?`,
+      [id]
+    );
+    return rows[0];
   }
 };
 

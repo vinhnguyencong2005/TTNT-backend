@@ -78,6 +78,7 @@ CREATE TABLE Classes (
     max_student         INT      NOT NULL,
     current_student     INT      NOT NULL,
     is_grades_published BOOLEAN  DEFAULT FALSE,
+    is_finalized        BOOLEAN  DEFAULT FALSE,
     PRIMARY KEY (class_id),
     FOREIGN KEY (course_id)   REFERENCES Courses(course_id),
     FOREIGN KEY (owner_id)    REFERENCES Users(user_id),
@@ -273,4 +274,20 @@ INSERT INTO StudentRequests (student_id, request_code, reason, location, status,
 VALUES
     (1001, 'REQ849201', 'Xin hoãn nghĩa vụ quân sự', 'Cơ sở 1', 'Đang xử lý', NOW()),
     (1001, 'REQ102934', 'Bổ túc hồ sơ cho cơ quan nơi cha/mẹ làm việc', 'Cơ sở 2', 'Đã xử lý', '2026-01-10 10:00:00');
+
+CREATE TABLE IF NOT EXISTS SystemResources (
+    resource_id INT AUTO_INCREMENT,
+    name        VARCHAR(255) NOT NULL,
+    file_url    TEXT NOT NULL,
+    category    VARCHAR(100) DEFAULT 'Giảng viên',
+    file_size   VARCHAR(50) DEFAULT '1.2 MB',
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (resource_id)
+);
+
+INSERT INTO SystemResources (name, file_url, category, file_size, created_at) VALUES
+('Mẫu Đề Thi Học Kỳ & Ma Trận Đánh Giá (Năm học 2025-2026)', 'https://lms.hcmut.edu.vn/templates/Mau_De_Thi_2025_2026.docx', 'Giảng viên', '1.5 MB', NOW()),
+('Quy Trình Nhập Điểm & Nộp Bảng Điểm Gốc Về P.ĐT', 'https://lms.hcmut.edu.vn/templates/Quy_Trinh_Nhap_Diem.pdf', 'Giảng viên', '850 KB', NOW()),
+('Hướng Dẫn Sử Dụng Hệ Thống LMS & Tạo Ngân Hàng Câu Hỏi Quiz', 'https://lms.hcmut.edu.vn/templates/Huong_Dan_Quiz_LMS.pdf', 'Giảng viên', '3.2 MB', NOW()),
+('Mẫu Đơn Đề Nghị Phúc Khảo & Điều Chỉnh Điểm Thi', 'https://lms.hcmut.edu.vn/templates/Don_De_Nghi_Phuc_Khao.docx', 'Giảng viên', '420 KB', NOW());
 

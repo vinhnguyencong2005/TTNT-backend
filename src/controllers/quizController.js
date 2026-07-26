@@ -72,12 +72,27 @@ exports.getWithQuestions = async (req, res, next) => {
     const userRole = String(getAuthenticatedUserRole(req));
     const isPrivileged = userRole === '2' || userRole === '3';
 
+    const showAnswersMode = quiz.show_answers_mode || 'AFTER_DEADLINE';
+    const isDeadlinePassed = !quiz.deadline_time || new Date() >= new Date(quiz.deadline_time);
+    const canSeeCorrect = isPrivileged || showAnswersMode === 'ALWAYS' || (showAnswersMode === 'AFTER_DEADLINE' && isDeadlinePassed);
+
     const questionsWithOptions = await Promise.all(
       questions.map(async (q) => {
         const options = await QuestionOption.findByQuestionId(q.question_id);
-        // Ẩn đáp án đúng với sinh viên
-        const questionData = isPrivileged ? q : {
+
+        let correctArr = q.correct_answer_indexes;
+        if (typeof correctArr === 'string') {
+          try { correctArr = JSON.parse(correctArr); } catch (_) {}
+        }
+        const isMulti = Array.isArray(correctArr) && correctArr.length > 1;
+
+        // Ẩn đáp án đúng với sinh viên nếu chưa tới thời điểm cho phép xem, nhưng giữ lại cờ is_multiple_choice
+        const questionData = canSeeCorrect ? {
           ...q,
+          is_multiple_choice: isMulti
+        } : {
+          ...q,
+          is_multiple_choice: isMulti,
           correct_answer_indexes: undefined,
           short_answer_key: undefined
         };

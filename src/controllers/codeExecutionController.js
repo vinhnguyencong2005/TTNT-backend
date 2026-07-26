@@ -61,6 +61,20 @@ exports.testQuestionCode = async (req, res, next) => {
     const lang = language || question.coding_language || 'cpp';
     const finalCodeToExecute = combineStudentWithHiddenCode(source_code, question.hidden_code);
 
+    if (!Array.isArray(testCases) || testCases.length === 0) {
+      // Fallback: If no testcases array is defined, execute code once
+      const singleRes = await judge0Service.executeSubmission({
+        source_code: finalCodeToExecute,
+        language: lang
+      });
+      return res.json({
+        total: 1,
+        passedCount: singleRes.passed ? 1 : 0,
+        passRate: singleRes.passed ? 100 : 0,
+        results: [singleRes]
+      });
+    }
+
     const batchResult = await judge0Service.executeBatchTestCases({
       source_code: finalCodeToExecute,
       language: lang,

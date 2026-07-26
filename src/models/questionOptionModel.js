@@ -14,31 +14,49 @@ const QuestionOption = {
     return (result.Items || []).map(({ option_id, question_id, option_index, s3_link, text_content }) => ({ option_id, question_id, option_index, s3_link, text_content }));
   },
 
-  // Lấy options theo question_id (dùng GSI1PK = QUESTION#xxx)
+  // Lấy options theo question_id (dùng GSI1PK = QUESTION#xxx với fallback PK = QUESTION#xxx)
   async findByQuestionId(questionId) {
-    const result = await db.query({
-      TableName: TABLE_NAME,
-      IndexName: 'QuestionLookupIndex',
-      KeyConditionExpression: 'GSI1PK = :pk AND begins_with(GSI1SK, :sk_prefix)',
-      ExpressionAttributeValues: {
-        ':pk': `QUESTION#${questionId}`,
-        ':sk_prefix': 'OPT#'
+    try {
+      const result = await db.query({
+        TableName: TABLE_NAME,
+        IndexName: 'QuestionLookupIndex',
+        KeyConditionExpression: 'GSI1PK = :pk AND begins_with(GSI1SK, :sk_prefix)',
+        ExpressionAttributeValues: {
+          ':pk': `QUESTION#${questionId}`,
+          ':sk_prefix': 'OPT#'
+        }
+      });
+      const items = (result.Items || []).filter(item => item.entity_type === 'OPTION');
+      if (items.length > 0) {
+        return items
+          .map(({ option_id, question_id, option_index, s3_link, text_content }) => ({ option_id, question_id, option_index, s3_link, text_content }))
+          .sort((a, b) => (a.option_index || 0) - (b.option_index || 0));
       }
-    });
-    return (result.Items || [])
+    } catch (_) {}
+
+    const fallbackRes = await db.query({
+      TableName: TABLE_NAME,
+      KeyConditionExpression: 'PK = :pk',
+      ExpressionAttributeValues: {
+        ':pk': `QUESTION#${questionId}`
+      }
+    }).catch(() => ({ Items: [] }));
+
+    return (fallbackRes.Items || [])
       .filter(item => item.entity_type === 'OPTION')
       .map(({ option_id, question_id, option_index, s3_link, text_content }) => ({ option_id, question_id, option_index, s3_link, text_content }))
       .sort((a, b) => (a.option_index || 0) - (b.option_index || 0));
   },
 
   async findById(id) {
+    if (!id) return null;
     const result = await db.scan({
       TableName: TABLE_NAME,
-      FilterExpression: '#entity = :entity AND option_id = :oid',
+      FilterExpression: '#entity = :entity',
       ExpressionAttributeNames: { '#entity': 'entity_type' },
-      ExpressionAttributeValues: { ':entity': 'OPTION', ':oid': Number(id) }
+      ExpressionAttributeValues: { ':entity': 'OPTION' }
     });
-    return (result.Items || [])[0] || null;
+    return (result.Items || []).find(item => String(item.option_id) === String(id)) || null;
   },
 
   async create({ option_id, question_id, option_index, s3_link, text_content }) {

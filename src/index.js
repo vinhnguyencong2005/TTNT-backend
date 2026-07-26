@@ -68,9 +68,12 @@ const announcementsRouter = require('./routes/announcements');
 const codeExecutionRouter = require('./routes/codeExecution');
 const systemAnnouncementsRouter = require('./routes/systemAnnouncements');
 const supportTicketsRouter = require('./routes/supportTickets');
+const systemResourcesRouter = require('./routes/systemResources');
+const adminRouter = require('./routes/admin');
 
 app.use('/auth', authLimiter, authRouter); // 🔒 Strict rate limit cho login/logout
 app.use('/users', usersRouter);
+app.use('/admin', adminRouter);
 app.use('/faculties', facultiesRouter);
 app.use('/semesters', semestersRouter);
 app.use('/courses', coursesRouter);
@@ -90,6 +93,7 @@ app.use('/student-question-responses', studentQuestionResponsesRouter);
 app.use('/announcements', announcementsRouter);
 app.use('/system-announcements', systemAnnouncementsRouter);
 app.use('/support-tickets', supportTicketsRouter);
+app.use('/system-resources', systemResourcesRouter);
 app.use('/code', codeExecutionRouter);
 
 app.get('/health', (req, res) => {

@@ -33,9 +33,10 @@ exports.getGrades = async (req, res, next) => {
     }
 
     const classId = req.params.classId;
+    const isLmsView = req.query.lms === 'true';
 
-    // Sinh viên (role 1) cần kiểm tra xem điểm đã được công bố chưa
-    if (userRole === '1') {
+    // 1. Cờ is_grades_published (Boolean) chỉ dùng riêng để Giảng viên bật/tắt cho Sinh viên xem điểm thành phần trong giao diện môn học LMS (/lms/course/:id)
+    if (userRole === '1' && isLmsView) {
       const [classRows] = await db.query(
         'SELECT is_grades_published FROM Classes WHERE class_id = ?',
         [classId]
@@ -44,12 +45,12 @@ exports.getGrades = async (req, res, next) => {
         return res.status(404).json({ error: 'Lớp học không tồn tại.' });
       }
       if (!classRows[0].is_grades_published) {
-        return res.status(403).json({ error: 'Bảng điểm của lớp học này chưa được công bố.' });
+        return res.status(403).json({ error: 'Điểm thành phần môn học này chưa được Giảng viên mở cho phép xem trong LMS.' });
       }
     }
 
-    // Giảng viên (role=2) và Admin (role=3) có thể truyền ?studentId để xem điểm sinh viên cụ thể
-    // Sinh viên (role=1) chỉ xem được điểm của chính mình
+    // 2. Tại trang Bảng điểm Tổng kết Sinh viên (Scoreboard / my-transcript):
+    // BỎ KIỂM TRA cờ is_grades_published của LMS.
     let targetStudentId;
     if ((userRole === '2' || userRole === '3') && req.query.studentId) {
       targetStudentId = req.query.studentId;

@@ -258,19 +258,19 @@ log_info "Question 1 (MCQ) inserted"
 
 # Question 1 Options
 ${AWS_CMD} put-item --table-name QuizContent --item '{
-  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#001"}, "entity_type": {"S": "OPTION"},
+  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#001"}, "GSI1PK": {"S": "QUESTION#1"}, "GSI1SK": {"S": "OPT#001"}, "entity_type": {"S": "OPTION"},
   "option_id": {"N": "1"}, "question_id": {"N": "1"}, "option_index": {"N": "1"}, "text_content": {"S": "2 bytes"}
 }'
 ${AWS_CMD} put-item --table-name QuizContent --item '{
-  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#002"}, "entity_type": {"S": "OPTION"},
+  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#002"}, "GSI1PK": {"S": "QUESTION#1"}, "GSI1SK": {"S": "OPT#002"}, "entity_type": {"S": "OPTION"},
   "option_id": {"N": "2"}, "question_id": {"N": "1"}, "option_index": {"N": "2"}, "text_content": {"S": "4 bytes"}
 }'
 ${AWS_CMD} put-item --table-name QuizContent --item '{
-  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#003"}, "entity_type": {"S": "OPTION"},
+  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#003"}, "GSI1PK": {"S": "QUESTION#1"}, "GSI1SK": {"S": "OPT#003"}, "entity_type": {"S": "OPTION"},
   "option_id": {"N": "3"}, "question_id": {"N": "1"}, "option_index": {"N": "3"}, "text_content": {"S": "8 bytes"}
 }'
 ${AWS_CMD} put-item --table-name QuizContent --item '{
-  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#004"}, "entity_type": {"S": "OPTION"},
+  "PK": {"S": "QUESTION#1"}, "SK": {"S": "OPTION#004"}, "GSI1PK": {"S": "QUESTION#1"}, "GSI1SK": {"S": "OPT#004"}, "entity_type": {"S": "OPTION"},
   "option_id": {"N": "4"}, "question_id": {"N": "1"}, "option_index": {"N": "4"}, "text_content": {"S": "16 bytes"}
 }'
 log_info "4 answer options for Question 1 inserted"
