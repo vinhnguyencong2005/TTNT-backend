@@ -32,7 +32,7 @@ jobs:
               "unzip -oq /tmp/backend.zip -d /home/ubuntu/app",
               "chown -R ubuntu:ubuntu /home/ubuntu/app",
               "rm -f /tmp/backend.zip",
-              "su - ubuntu -c \"source ~/.nvm/nvm.sh && cd ~/app && (pm2 restart app || pm2 start src/index.js --name app) && pm2 save\""
+              "su - ubuntu -c \"source /home/ubuntu/.nvm/nvm.sh && cd /home/ubuntu/app && npm ci --production && (pm2 restart app || pm2 start src/index.js --name app) && pm2 save\""
             ]}' \
             | jq -r '.Command.CommandId')
           echo "command_id=$CMD_ID" >> $GITHUB_OUTPUT
