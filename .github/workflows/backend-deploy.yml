@@ -1,52 +1,63 @@
-name: Backend Deploy via S3 & AWS SSM (Zero SSH / Private EC2)
+name: Backend Deploy via S3 & AWS SSM
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Create Zip Package
+      - name: Zip + Upload to S3
         run: |
           zip -r backend.zip . -x ".git/*" "node_modules/*"
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Upload Deployment Zip to S3
-        run: |
           aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
 
-      - name: Seed DynamoDB Sample Data
+      - name: Deploy to EC2 via SSM
+        id: deploy
         run: |
-          chmod +x ./src/config/seed_sample_data.sh
-          ./src/config/seed_sample_data.sh AWS
-
-      - name: Trigger SSM Run Command on Private EC2 Instances
-        run: |
-          aws ssm send-command \
+          CMD_ID=$(aws ssm send-command \
             --targets "Key=tag:Name,Values=app-server-asg" \
             --document-name "AWS-RunShellScript" \
-            --comment "Deploying backend package from S3" \
-            --parameters 'commands=[
-              "mkdir -p /home/ubuntu/app",
+            --comment "Deploy backend from S3" \
+            --output json \
+            --parameters '{"commands":[
               "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip",
-              "unzip -o /tmp/backend.zip -d /home/ubuntu/app",
-              "cd /home/ubuntu/app",
+              "unzip -oq /tmp/backend.zip -d /home/ubuntu/app",
               "chown -R ubuntu:ubuntu /home/ubuntu/app",
-              "sudo -u ubuntu bash -c \"export NVM_DIR=\\\"/home/ubuntu/.nvm\\\" && [ -s \\\"\$NVM_DIR/nvm.sh\\\" ] && \\. \\\"\$NVM_DIR/nvm.sh\\\" && cd /home/ubuntu/app && npm ci --production && node src/config/migrate.js && (pm2 restart app || pm2 start src/index.js --name app)\"",
-              "sudo -u ubuntu bash -c \"export NVM_DIR=\\\"/home/ubuntu/.nvm\\\" && [ -s \\\"\$NVM_DIR/nvm.sh\\\" ] && \\. \\\"\$NVM_DIR/nvm.sh\\\" && pm2 save\"",
-              "rm -f /tmp/backend.zip"
-            ]'
-            
+              "rm -f /tmp/backend.zip",
+              "su - ubuntu -c \"source ~/.nvm/nvm.sh && cd ~/app && (pm2 restart app || pm2 start src/index.js --name app) && pm2 save\""
+            ]}' \
+            | jq -r '.Command.CommandId')
+          echo "command_id=$CMD_ID" >> $GITHUB_OUTPUT
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+
+      - name: Verify deploy succeeded
+        run: |
+          CMD_ID="${{ steps.deploy.outputs.command_id }}"
+          for i in $(seq 1 12); do
+            PENDING=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
+              --query "CommandInvocations[?Status==\`InProgress\` || Status==\`Pending\`].InstanceId" --output text)
+            [ -z "$PENDING" ] && break
+            sleep 10
+          done
+          FAILED=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
+            --query "CommandInvocations[?Status!=\`Success\`].InstanceId" --output text)
+          if [ -n "$FAILED" ]; then
+            echo "❌ Failed on: $FAILED"
+            exit 1
+          fi
+          echo "✅ Deployed successfully on all instances"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
