@@ -30,6 +30,15 @@ jobs:
 
           log "Starting deployment..."
 
+          # 0. Wait for any running apt/dpkg (user_data may be installing packages)
+          for i in $(seq 1 60); do
+            if ! pgrep -x 'apt-get|dpkg|apt' &>/dev/null; then
+              break
+            fi
+            log "Waiting for system package manager (attempt $i/60)..."
+            sleep 5
+          done
+
           # 1. Install system tools if missing (fresh instance may not have these)
           if ! command -v aws &>/dev/null; then
             log "Installing AWS CLI..."
