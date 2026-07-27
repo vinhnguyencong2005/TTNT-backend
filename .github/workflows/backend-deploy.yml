@@ -30,29 +30,17 @@ jobs:
 
           log "Starting deployment..."
 
-          # 0. Wait for any running apt/dpkg (user_data may be installing packages)
+          # 0. Wait for user_data to finish bootstrapping (nvm + .env = done)
           for i in $(seq 1 60); do
-            if ! pgrep -x 'apt-get|dpkg|apt' &>/dev/null; then
+            if [ -f /home/ubuntu/.nvm/nvm.sh ] && [ -f /home/ubuntu/app/.env ]; then
+              log "user_data bootstrap complete."
               break
             fi
-            log "Waiting for system package manager (attempt $i/60)..."
+            log "Waiting for user_data to finish bootstrapping (attempt $i/60)..."
             sleep 5
           done
 
-          # 1. Install system tools if missing (fresh instance may not have these)
-          if ! command -v aws &>/dev/null; then
-            log "Installing AWS CLI..."
-            apt-get update -qq && apt-get install -y -qq unzip curl ca-certificates
-            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
-            unzip -qo /tmp/awscliv2.zip -d /tmp/
-            /tmp/aws/install --update
-            rm -rf /tmp/aws /tmp/awscliv2.zip
-          fi
-          if ! command -v unzip &>/dev/null; then
-            apt-get install -y -qq unzip
-          fi
-
-          # 2. Download & extract backend code
+          # 1. Download & extract backend code
           log "Downloading backend code from S3..."
           mkdir -p /home/ubuntu/app
           aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip
@@ -60,30 +48,14 @@ jobs:
           rm -f /tmp/backend.zip
           chown -R ubuntu:ubuntu /home/ubuntu/app
 
-          # 3. Setup Node.js & PM2 for ubuntu user (idempotent — skips if already installed)
-          log "Setting up Node.js runtime..."
+          # 2. Install deps & restart app
+          log "Installing dependencies & restarting app..."
           su - ubuntu -c '
             set -euo pipefail
-            if [ ! -f ~/.nvm/nvm.sh ]; then
-              echo "  Installing nvm..."
-              curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-            fi
             export NVM_DIR="$HOME/.nvm"
             [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-            if ! command -v node &>/dev/null; then
-              echo "  Installing Node 20..."
-              nvm install 20
-              nvm alias default 20
-              nvm use default
-            fi
-            if ! command -v pm2 &>/dev/null; then
-              echo "  Installing pm2..."
-              npm install -g pm2
-            fi
-            echo "  Installing app dependencies..."
             cd /home/ubuntu/app
             npm install --production
-            echo "  Starting app with pm2..."
             (pm2 restart app || pm2 start src/index.js --name app)
             pm2 save
           '
