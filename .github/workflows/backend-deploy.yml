@@ -27,6 +27,11 @@ jobs:
         run: |
           aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
 
+      - name: Seed DynamoDB Sample Data
+        run: |
+          chmod +x ./src/config/seed_sample_data.sh
+          ./src/config/seed_sample_data.sh AWS
+
       - name: Trigger SSM Run Command on Private EC2 Instances
         run: |
           aws ssm send-command \
@@ -37,9 +42,8 @@ jobs:
               "mkdir -p /home/ubuntu/app",
               "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip",
               "unzip -o /tmp/backend.zip -d /home/ubuntu/app",
-              "cd /home/ubuntu/app",
               "chown -R ubuntu:ubuntu /home/ubuntu/app",
-              "sudo -u ubuntu bash -c \"export PATH=\$PATH:/usr/local/bin:/usr/bin; cd /home/ubuntu/app && npm ci --production && pm2 restart app || pm2 start src/index.js --name app\"",
-              "sudo -u ubuntu bash -c \"export PATH=\$PATH:/usr/local/bin:/usr/bin; pm2 save\"",
+              "sudo -u ubuntu bash -c \"source /home/ubuntu/.nvm/nvm.sh && cd /home/ubuntu/app && npm ci --production && node src/config/migrate.js && (pm2 restart app || pm2 start src/index.js --name app)\"",
+              "sudo -u ubuntu bash -c \"source /home/ubuntu/.nvm/nvm.sh && pm2 save\"",
               "rm -f /tmp/backend.zip"
             ]'
