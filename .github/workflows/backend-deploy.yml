@@ -22,18 +22,62 @@ jobs:
       - name: Deploy to EC2 via SSM
         id: deploy
         run: |
+          cat > /tmp/deploy.sh << 'SCRIPT'
+          #!/bin/bash
+          set -euo pipefail
+          exec > /var/log/ssm_deploy.log 2>&1
+          echo "[$(date)] Starting deployment..."
+
+          # 1. Install system tools if missing (fresh instance may not have these)
+          if ! command -v aws &>/dev/null; then
+            echo "Installing AWS CLI..."
+            apt-get update -qq && apt-get install -y -qq unzip curl ca-certificates
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+            unzip -qo /tmp/awscliv2.zip -d /tmp/
+            /tmp/aws/install --update
+            rm -rf /tmp/aws /tmp/awscliv2.zip
+          fi
+          if ! command -v unzip &>/dev/null; then
+            apt-get install -y -qq unzip
+          fi
+
+          # 2. Download & extract backend code
+          mkdir -p /home/ubuntu/app
+          aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip
+          unzip -oq /tmp/backend.zip -d /home/ubuntu/app
+          rm -f /tmp/backend.zip
+          chown -R ubuntu:ubuntu /home/ubuntu/app
+
+          # 3. Setup Node.js & PM2 for ubuntu user (idempotent — skips if already installed)
+          su - ubuntu -c '
+            set -euo pipefail
+            if [ ! -f ~/.nvm/nvm.sh ]; then
+              curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+            fi
+            export NVM_DIR="$HOME/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+            if ! command -v node &>/dev/null; then
+              nvm install 20
+              nvm alias default 20
+              nvm use default
+            fi
+            if ! command -v pm2 &>/dev/null; then
+              npm install -g pm2
+            fi
+            cd /home/ubuntu/app
+            npm install --production
+            (pm2 restart app || pm2 start src/index.js --name app)
+            pm2 save
+          '
+
+          echo "[$(date)] Deployment completed successfully."
+          SCRIPT
+
           CMD_ID=$(aws ssm send-command \
             --targets "Key=tag:Name,Values=app-server-asg" \
             --document-name "AWS-RunShellScript" \
             --comment "Deploy backend from S3" \
-            --output json \
-            --parameters '{"commands":[
-              "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip",
-              "unzip -oq /tmp/backend.zip -d /home/ubuntu/app",
-              "chown -R ubuntu:ubuntu /home/ubuntu/app",
-              "rm -f /tmp/backend.zip",
-              "su - ubuntu -c \"source /home/ubuntu/.nvm/nvm.sh && cd /home/ubuntu/app && npm install --production && (pm2 restart app || pm2 start src/index.js --name app) && pm2 save\""
-            ]}' \
+            --parameters "{\"commands\":[$(jq -Rs . < /tmp/deploy.sh)]}" \
             | jq -r '.Command.CommandId')
           echo "command_id=$CMD_ID" >> $GITHUB_OUTPUT
         env:
