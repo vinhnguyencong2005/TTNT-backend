@@ -70,10 +70,12 @@ const systemAnnouncementsRouter = require('./routes/systemAnnouncements');
 const supportTicketsRouter = require('./routes/supportTickets');
 const systemResourcesRouter = require('./routes/systemResources');
 const adminRouter = require('./routes/admin');
+const teacherRouter = require('./routes/teacher');
 
 app.use('/auth', authLimiter, authRouter); // 🔒 Strict rate limit cho login/logout
 app.use('/users', usersRouter);
 app.use('/admin', adminRouter);
+app.use('/teacher', teacherRouter);
 app.use('/faculties', facultiesRouter);
 app.use('/semesters', semestersRouter);
 app.use('/courses', coursesRouter);
