@@ -1,4 +1,4 @@
-name: Backend Deploy via S3 & AWS SSM
+name: Backend Deploy via S3 & ASG Instance Refresh
 
 on:
   push:
@@ -12,120 +12,122 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Package backend artifact
+      - name: Create deployment package
         run: |
-          zip -r backend-latest.zip . \
-            -x "node_modules/*" \
+          zip -r backend.zip . \
             -x ".git/*" \
+            -x "node_modules/*" \
+            -x ".env*" \
             -x ".github/*" \
-            -x "uploads/*" \
-            -x "*.log"
+            -x "uploads/*"
 
-      - name: Configure AWS Credentials
+      - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Upload artifact to S3
+      - name: Upload package to S3
         run: |
-          aws s3 cp backend-latest.zip s3://app-backend-deployments-agy/backend-latest.zip
+          aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
 
-      - name: Deploy to EC2 instances via SSM
+      - name: Discover ASG by tag
+        id: asg
         run: |
-          set -euo pipefail
+          ASG_NAME=$(aws autoscaling describe-auto-scaling-groups \
+            --query "AutoScalingGroups[?Tags[?Key=='Name' && Value=='app-server-asg']].AutoScalingGroupName | [0]" \
+            --output text)
+          if [ -z "$ASG_NAME" ] || [ "$ASG_NAME" = "None" ]; then
+            echo "ERROR: Could not find ASG with tag Name=app-server-asg"
+            exit 1
+          fi
+          echo "Found ASG: $ASG_NAME"
+          echo "asg_name=$ASG_NAME" >> $GITHUB_OUTPUT
 
-          # ── Collect running EC2 instances from the ASG ─────────────────
-          INSTANCE_IDS=$(aws ec2 describe-instances \
-            --filters "Name=tag:Name,Values=app-server-asg" "Name=instance-state-name,Values=running" \
-            --query "Reservations[].Instances[].InstanceId" \
+      - name: Run database migration on one running instance
+        run: |
+          INSTANCE_ID=$(aws autoscaling describe-auto-scaling-groups \
+            --auto-scaling-group-names "${{ steps.asg.outputs.asg_name }}" \
+            --query "AutoScalingGroups[0].Instances[?LifecycleState=='InService'].InstanceId | [0]" \
             --output text)
 
-          if [ -z "$INSTANCE_IDS" ]; then
-            echo "No running EC2 instances found. Skipping deployment."
+          if [ -z "$INSTANCE_ID" ] || [ "$INSTANCE_ID" = "None" ]; then
+            echo "No running instances found — skipping migration (first deploy?)"
             exit 0
           fi
 
-          # Convert whitespace-separated IDs to comma-separated for SSM
-          TARGET_IDS=$(echo "$INSTANCE_IDS" | tr '\t\n' ',' | sed 's/,\{2,\}/,/g; s/^,\|,$//g')
-          echo "Target instances: $TARGET_IDS"
-
-          # ── Write the SSM command script (SSM runs as root, so we su to ubuntu) ─
-          cat > /tmp/ssm-deploy-script.sh << 'SCRIPT_EOF'
-          #!/bin/bash
-          set -euo pipefail
-
-          # SSM runs as root — download zip as root, then delegate to ubuntu
-          echo "[$(hostname)] Downloading new backend artifact from S3..."
-          aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend-latest.zip
-
-          echo "[$(hostname)] Extracting..."
-          unzip -o /tmp/backend-latest.zip -d /home/ubuntu/app/
-          rm -f /tmp/backend-latest.zip
-          chown -R ubuntu:ubuntu /home/ubuntu/app
-
-          # Everything else must run as ubuntu (nvm, node, pm2 are ubuntu's)
-          su - ubuntu -c '
-            set -euo pipefail
-            export NVM_DIR="$HOME/.nvm"
-            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-
-            cd /home/ubuntu/app
-            echo "[$(hostname)] Installing dependencies..."
-            npm ci --production || npm install --production
-
-            echo "[$(hostname)] Restarting application..."
-            pm2 restart app || pm2 start src/index.js --name app
-            pm2 save
-            echo "[$(hostname)] Deployment completed!"
-          '
-          SCRIPT_EOF
-
-          # ── Send SSM Run Command ──────────────────────────────────────
+          echo "Running migration on instance: $INSTANCE_ID"
           COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --targets "Key=InstanceIds,Values=${TARGET_IDS}" \
-            --parameters "commands=$(jq -Rs . /tmp/ssm-deploy-script.sh)" \
-            --max-concurrency "50%" \
-            --max-errors "0" \
-            --output json \
-            --query "Command.CommandId" \
-            | tr -d '"')
+            --comment "Pre-deploy database migration" \
+            --parameters 'commands=[
+              "sudo -u ubuntu bash -c \"export NVM_DIR=/home/ubuntu/.nvm && [ -s \$NVM_DIR/nvm.sh ] && . \$NVM_DIR/nvm.sh && cd /home/ubuntu/app && node src/config/migrate.js\"" 
+            ]' \
+            --query "Command.CommandId" --output text)
 
-          if [ -z "$COMMAND_ID" ] || [ "$COMMAND_ID" = "null" ]; then
-            echo "ERROR: Failed to send SSM command."
-            exit 1
-          fi
           echo "SSM Command ID: $COMMAND_ID"
+          echo "Waiting for migration to complete..."
 
-          # ── Wait for all instances to finish ──────────────────────────
-          echo "Waiting for SSM command $COMMAND_ID to complete on all instances..."
-          TIMEOUT=300
-          ELAPSED=0
-          while [ $ELAPSED -lt $TIMEOUT ]; do
-            STATUSES=$(aws ssm list-command-invocations \
+          # Poll until done
+          while true; do
+            STATUS=$(aws ssm list-command-invocations \
               --command-id "$COMMAND_ID" \
-              --details \
-              --query "CommandInvocations[].Status" \
-              --output text)
-
-            PENDING=$(echo "$STATUSES" | grep -ci "Pending\|InProgress\|Delayed" || true)
-            if [ "$PENDING" -eq 0 ]; then
-              echo "✅ All instances completed."
-              break
-            fi
-
-            echo "[${ELAPSED}s] Statuses: $STATUSES"
-            sleep 10
-            ELAPSED=$((ELAPSED + 10))
+              --instance-id "$INSTANCE_ID" \
+              --query "CommandInvocations[0].Status" --output text)
+            echo "  Migration status: $STATUS"
+            case "$STATUS" in
+              Success) break ;;
+              Failed|TimedOut|Cancelled)
+                echo "Migration failed!"
+                exit 1
+                ;;
+              *) sleep 5 ;;
+            esac
           done
+          echo "Migration completed successfully."
 
-          # ── Print final results ───────────────────────────────────────
-          echo ""
-          echo "=== Deployment Results ==="
-          aws ssm list-command-invocations \
-            --command-id "$COMMAND_ID" \
-            --details \
-            --query "CommandInvocations[].{Instance:InstanceId,Status:Status,Output:CommandPlugins[0].Output}" \
-            --output table
+      - name: Trigger ASG Instance Refresh (rolling update)
+        run: |
+          aws autoscaling start-instance-refresh \
+            --auto-scaling-group-name "${{ steps.asg.outputs.asg_name }}" \
+            --preferences '{
+              "MinHealthyPercentage": 50,
+              "InstanceWarmup": 120,
+              "SkipMatching": true
+            }' \
+            --strategy "Rolling"
+
+      - name: Wait for instance refresh to complete
+        run: |
+          ASG_NAME="${{ steps.asg.outputs.asg_name }}"
+          echo "Waiting for instance refresh on $ASG_NAME..."
+          while true; do
+            REFRESH=$(aws autoscaling describe-instance-refreshes \
+              --auto-scaling-group-name "$ASG_NAME" \
+              --max-records 1 \
+              --query "InstanceRefreshes[0]")
+            STATUS=$(echo "$REFRESH" | jq -r '.Status // "Unknown"')
+            echo "Refresh status: $STATUS"
+
+            case "$STATUS" in
+              Successful)
+                echo "✅ Deployment completed successfully!"
+                break
+                ;;
+              Failed|Cancelled)
+                echo "❌ Deployment failed. Reason:"
+                echo "$REFRESH" | jq '.StatusReason // "No reason provided"'
+                exit 1
+                ;;
+              Pending|InProgress)
+                echo "  Still in progress, waiting 20s..."
+                sleep 20
+                ;;
+              *)
+                echo "  Unknown status, waiting 20s..."
+                sleep 20
+                ;;
+            esac
+          done
