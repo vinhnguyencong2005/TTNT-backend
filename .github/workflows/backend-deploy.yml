@@ -51,24 +51,35 @@ jobs:
           TARGET_IDS=$(echo "$INSTANCE_IDS" | tr '\t\n' ',' | sed 's/,\{2,\}/,/g; s/^,\|,$//g')
           echo "Target instances: $TARGET_IDS"
 
-          # ── Write the SSM command script to a file (avoids JSON escaping issues) ─
+          # ── Write the SSM command script (SSM runs as root, so we su to ubuntu) ─
           cat > /tmp/ssm-deploy-script.sh << 'SCRIPT_EOF'
           #!/bin/bash
           set -euo pipefail
-          export NVM_DIR="/home/ubuntu/.nvm"
-          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-          cd /home/ubuntu/app
+
+          # SSM runs as root — download zip as root, then delegate to ubuntu
           echo "[$(hostname)] Downloading new backend artifact from S3..."
           aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend-latest.zip
+
           echo "[$(hostname)] Extracting..."
           unzip -o /tmp/backend-latest.zip -d /home/ubuntu/app/
           rm -f /tmp/backend-latest.zip
-          echo "[$(hostname)] Installing dependencies..."
-          npm ci --production || npm install --production
-          echo "[$(hostname)] Restarting application..."
-          pm2 restart app || pm2 start src/index.js --name app
-          pm2 save
-          echo "[$(hostname)] Deployment completed!"
+          chown -R ubuntu:ubuntu /home/ubuntu/app
+
+          # Everything else must run as ubuntu (nvm, node, pm2 are ubuntu's)
+          su - ubuntu -c '
+            set -euo pipefail
+            export NVM_DIR="$HOME/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+
+            cd /home/ubuntu/app
+            echo "[$(hostname)] Installing dependencies..."
+            npm ci --production || npm install --production
+
+            echo "[$(hostname)] Restarting application..."
+            pm2 restart app || pm2 start src/index.js --name app
+            pm2 save
+            echo "[$(hostname)] Deployment completed!"
+          '
           SCRIPT_EOF
 
           # ── Send SSM Run Command ──────────────────────────────────────
