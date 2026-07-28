@@ -1,4 +1,4 @@
-name: Backend Deploy via S3 & AWS SSM (Zero SSH / Private EC2)
+name: Backend Deploy via S3 & ASG Rolling Refresh
 
 on:
   push:
@@ -33,22 +33,65 @@ jobs:
         run: |
           aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
 
-      - name: Trigger SSM Run Command on Private EC2 Instances
+      - name: Trigger ASG Rolling Instance Refresh
+        id: refresh
         run: |
-          aws ssm send-command \
-            --targets "Key=tag:Name,Values=app-server-asg" \
-            --document-name "AWS-RunShellScript" \
-            --comment "Deploy backend from S3 — commit ${{ github.sha }}" \
-            --parameters 'commands=[
-              "mkdir -p /home/ubuntu/app",
-              "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip",
-              "unzip -o /tmp/backend.zip -d /home/ubuntu/app",
-              "cd /home/ubuntu/app",
-              "chown -R ubuntu:ubuntu /home/ubuntu/app",
-              "sudo -u ubuntu bash -c \"export PATH=$PATH:/home/ubuntu/.nvm/versions/node/$(ls /home/ubuntu/.nvm/versions/node 2>/dev/null | tail -n1)/bin:/usr/local/bin:/usr/bin; cd /home/ubuntu/app && npm ci --production && pm2 restart app || pm2 start src/index.js --name app\"",
-              "sudo -u ubuntu bash -c \"export PATH=$PATH:/home/ubuntu/.nvm/versions/node/$(ls /home/ubuntu/.nvm/versions/node 2>/dev/null | tail -n1)/bin:/usr/local/bin:/usr/bin; pm2 save\"",
-              "rm -f /tmp/backend.zip"
-            ]'
+          ASG_NAME=$(aws autoscaling describe-auto-scaling-groups \
+            --query "AutoScalingGroups[?contains(Tags[?Key=='Name'].Value, 'app-server-asg')].AutoScalingGroupName" \
+            --output text)
+
+          if [ -z "$ASG_NAME" ]; then
+            echo "❌ ASG with tag Name=app-server-asg not found"
+            exit 1
+          fi
+          echo "ASG found: $ASG_NAME"
+
+          REFRESH_ID=$(aws autoscaling start-instance-refresh \
+            --auto-scaling-group-name "$ASG_NAME" \
+            --preferences '{
+              "MinHealthyPercentage": 50,
+              "InstanceWarmup": 300,
+              "SkipMatching": true
+            }' \
+            --query "InstanceRefreshId" --output text)
+
+          echo "refresh_id=$REFRESH_ID" >> $GITHUB_OUTPUT
+          echo "asg_name=$ASG_NAME" >> $GITHUB_OUTPUT
+          echo "✅ Instance refresh $REFRESH_ID started on $ASG_NAME"
+
+      - name: Wait for Instance Refresh to Complete
+        run: |
+          ASG_NAME="${{ steps.refresh.outputs.asg_name }}"
+          echo "Monitoring instance refresh on $ASG_NAME..."
+          echo "https://console.aws.amazon.com/ec2/home?#AutoScalingGroupDetails:id=$ASG_NAME"
+
+          while true; do
+            RESULT=$(aws autoscaling describe-instance-refreshes \
+              --auto-scaling-group-name "$ASG_NAME" \
+              --max-records 1 \
+              --query "InstanceRefreshes[0]")
+
+            STATUS=$(echo "$RESULT" | jq -r '.Status')
+            PROGRESS=$(echo "$RESULT" | jq -r '.PercentageComplete // "0"')
+            echo "  [$(date +%H:%M:%S)] Status: $STATUS | Progress: $PROGRESS%"
+
+            case "$STATUS" in
+              Successful)
+                echo ""
+                echo "✅ Rolling deployment complete!"
+                break
+                ;;
+              Failed|Cancelled)
+                REASON=$(echo "$RESULT" | jq -r '.StatusReason // "unknown"')
+                echo ""
+                echo "❌ Instance refresh $STATUS: $REASON"
+                exit 1
+                ;;
+              *)
+                sleep 30
+                ;;
+            esac
+          done
 
       - name: Seed DynamoDB tables
         if: github.event.inputs.seed_dynamodb == 'true'
