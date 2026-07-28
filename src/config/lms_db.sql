@@ -109,9 +109,12 @@ CREATE TABLE StudentRequests (
     reason       TEXT NOT NULL,
     location     VARCHAR(100) NOT NULL,
     status       VARCHAR(50) DEFAULT 'Đang xử lý',
+    teacher_note TEXT NULL,
+    class_id     INT NULL,
     created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (request_id),
-    FOREIGN KEY (student_id) REFERENCES Users(user_id)
+    FOREIGN KEY (student_id) REFERENCES Users(user_id),
+    FOREIGN KEY (class_id) REFERENCES Classes(class_id) ON DELETE SET NULL
 );
 
 -- 3. Bảng quan hệ (junction)

@@ -24,7 +24,16 @@ async function runMigration() {
     // Check if schema is already initialized (e.g. Faculties table exists)
     const [rows] = await connection.query("SHOW TABLES LIKE 'Faculties'");
     if (rows.length > 0) {
-      console.log('[Migration] Database schema already exists. Skipping full initialization.');
+      console.log('[Migration] Database schema already exists. Checking incremental column updates...');
+      try {
+        const [cols] = await connection.query("SHOW COLUMNS FROM StudentRequests LIKE 'teacher_note'");
+        if (cols.length === 0) {
+          console.log('[Migration] Adding teacher_note and class_id columns to StudentRequests...');
+          await connection.query("ALTER TABLE StudentRequests ADD COLUMN teacher_note TEXT NULL, ADD COLUMN class_id INT NULL");
+        }
+      } catch (colErr) {
+        console.warn('[Migration] Column check warning:', colErr.message);
+      }
       return;
     }
 

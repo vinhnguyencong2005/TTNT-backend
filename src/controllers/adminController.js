@@ -39,7 +39,7 @@ exports.updateRequestStatus = async (req, res, next) => {
     const { id } = req.params;
     const { status } = req.body;
 
-    const validStatuses = ['Đang xử lý', 'Đã xử lý', 'Từ chối'];
+    const validStatuses = ['Đang xử lý', 'Đã chuyển Giảng viên', 'Giảng viên đã rà soát', 'Đã xử lý', 'Từ chối'];
     if (!status || !validStatuses.includes(status)) {
       return res.status(400).json({
         error: `Trạng thái không hợp lệ. Trạng thái phải là một trong: ${validStatuses.join(', ')}`

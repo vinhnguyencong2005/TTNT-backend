@@ -10,6 +10,7 @@ router.get('/deadlines', authMiddleware, userController.getDeadlines); // For us
 router.get('/exams', authMiddleware, userController.getExams); // GET /users/exams?semester=semester_id
 router.get('/requests', authMiddleware, userController.getRequests); // GET /users/requests
 router.post('/requests', authMiddleware, userController.createRequest); // POST /users/requests
+router.delete('/requests/:id', authMiddleware, userController.deleteRequest); // DELETE /users/requests/:id
 router.get('/:id', authMiddleware, userController.getById);  // For admin get user by id
 router.post('/', userController.create);
 router.put('/:id', authMiddleware, userController.update);

@@ -222,18 +222,19 @@ exports.createRequest = async (req, res, next) => {
     const currentUserId = requireAuthenticatedUser(req, res);
     if (!currentUserId) return;
 
-    const { reason, location } = req.body;
+    const { reason, location, class_id, request_code } = req.body;
     if (!reason || !location) {
       return res.status(400).json({ error: 'reason and location are required' });
     }
 
-    const requestCode = 'REQ' + Math.floor(100000 + Math.random() * 900000);
+    const requestCode = request_code || ('REQ' + Math.floor(100000 + Math.random() * 900000));
     const requestId = await StudentRequest.create({
       student_id: currentUserId,
       request_code: requestCode,
       reason,
       location,
-      status: 'Đang xử lý'
+      status: 'Đang xử lý',
+      class_id: class_id || null
     });
 
     res.status(201).json({
@@ -242,9 +243,28 @@ exports.createRequest = async (req, res, next) => {
       request_code: requestCode,
       reason,
       location,
+      class_id: class_id || null,
       status: 'Đang xử lý',
       created_at: new Date().toISOString()
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// DELETE /users/requests/:id
+exports.deleteRequest = async (req, res, next) => {
+  try {
+    const currentUserId = requireAuthenticatedUser(req, res);
+    if (!currentUserId) return;
+
+    const requestId = req.params.id;
+    const ok = await StudentRequest.delete(requestId, currentUserId);
+    if (!ok) {
+      return res.status(400).json({ error: 'Không thể hủy đơn (Đơn không tồn tại hoặc đã được xử lý).' });
+    }
+
+    res.json({ success: true, message: 'Đã hủy phiếu yêu cầu thành công.' });
   } catch (err) {
     next(err);
   }
