@@ -46,6 +46,19 @@ jobs:
           fi
           echo "ASG found: $ASG_NAME"
 
+          # Cancel any stuck in-progress refresh so we can start a new one
+          IN_PROGRESS=$(aws autoscaling describe-instance-refreshes \
+            --auto-scaling-group-name "$ASG_NAME" \
+            --query "InstanceRefreshes[?Status==\`InProgress\` || Status==\`Pending\`].InstanceRefreshId" \
+            --output text 2>/dev/null || true)
+          if [ -n "$IN_PROGRESS" ]; then
+            echo "Cancelling stale refresh: $IN_PROGRESS"
+            aws autoscaling cancel-instance-refresh \
+              --auto-scaling-group-name "$ASG_NAME" || true
+            echo "Waiting for cancellation to complete..."
+            sleep 15
+          fi
+
           REFRESH_ID=$(aws autoscaling start-instance-refresh \
             --auto-scaling-group-name "$ASG_NAME" \
             --preferences '{
