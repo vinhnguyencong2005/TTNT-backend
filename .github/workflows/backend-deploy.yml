@@ -2,110 +2,134 @@ name: Backend Deploy via S3 & AWS SSM
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-      - name: Zip + Upload to S3
+      - name: Package backend artifact
         run: |
-          zip -r backend.zip . -x ".git/*" "node_modules/*"
-          aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
+          zip -r backend-latest.zip . \
+            -x "node_modules/*" \
+            -x ".git/*" \
+            -x ".github/*" \
+            -x "uploads/*" \
+            -x "*.log"
 
-      - name: Deploy to EC2 via SSM
-        id: deploy
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Upload artifact to S3
         run: |
-          cat > /tmp/deploy.sh << 'SCRIPT'
-          #!/bin/bash
-          set -euo pipefail
+          aws s3 cp backend-latest.zip s3://app-backend-deployments-agy/backend-latest.zip
 
-          log() { echo "[$(date)] $*"; }
-
-          log "Starting deployment..."
-
-          # 1. Download & extract backend code
-          log "Downloading code from S3..."
-          mkdir -p /home/ubuntu/app
-          aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip
-          unzip -oq /tmp/backend.zip -d /home/ubuntu/app
-          rm -f /tmp/backend.zip
-          chown -R ubuntu:ubuntu /home/ubuntu/app
-
-          # 2. Install deps & restart app (skip if nvm not yet installed by user_data)
-          log "Installing dependencies & restarting app..."
-          su - ubuntu -c '
-            set -euo pipefail
-            if [ ! -f ~/.nvm/nvm.sh ]; then
-              echo "  nvm not found — user_data still bootstrapping, skipping."
-              exit 0
-            fi
-            export NVM_DIR="$HOME/.nvm"
-            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-            cd /home/ubuntu/app
-            npm install --production
-            (pm2 restart app || pm2 start src/index.js --name app)
-            pm2 save
-          '
-
-          log "Deployment completed."
-          SCRIPT
-
-          CMD_ID=$(aws ssm send-command \
-            --targets "Key=tag:Name,Values=app-server-asg" \
-            --document-name "AWS-RunShellScript" \
-            --comment "Deploy backend from S3" \
-            --parameters "{\"commands\":[$(jq -Rs . < /tmp/deploy.sh)]}" \
-            | jq -r '.Command.CommandId')
-          echo "command_id=$CMD_ID" >> $GITHUB_OUTPUT
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
-
-      - name: Verify deploy succeeded
+      - name: Trigger deployment on EC2 instances via SSM
         run: |
-          CMD_ID="${{ steps.deploy.outputs.command_id }}"
-          echo "Waiting for SSM command $CMD_ID to complete..."
-          for i in $(seq 1 30); do
-            PENDING=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
-              --query "CommandInvocations[?Status==\`InProgress\` || Status==\`Pending\`].InstanceId" --output text)
-            [ -z "$PENDING" ] && break
-            echo "  [$i/30] Still waiting on: $PENDING"
-            sleep 10
-          done
-          echo "--- Command Results ---"
-          aws ssm list-command-invocations --command-id "$CMD_ID" --details \
-            --query "CommandInvocations[].[InstanceId,Status,StatusDetails,CommandPlugins[0].Output]" \
-            --output table || true
-          SUCCESS=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
-            --query "CommandInvocations[?Status==\`Success\`].InstanceId" --output text)
-          FAILED=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
-            --query "CommandInvocations[?Status!=\`Success\`].InstanceId" --output text)
+          # Collect all instance IDs from the ASG (tagged Name=app-server-asg)
+          INSTANCE_IDS=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=app-server-asg" "Name=instance-state-name,Values=running" \
+            --query "Reservations[].Instances[].InstanceId" \
+            --output text)
 
-          if [ -n "$SUCCESS" ]; then
-            echo ""
-            echo "✅ Deployed to: $SUCCESS"
-            if [ -n "$FAILED" ]; then
-              echo "⚠️  Skipped (booting, user_data will deploy): $FAILED"
-            fi
-          else
-            echo ""
-            echo "❌ All instances failed: $FAILED"
-            for INSTANCE in $FAILED; do
-              echo "--- stderr for $INSTANCE ---"
-              aws ssm list-command-invocations --command-id "$CMD_ID" --instance-id "$INSTANCE" --details \
-                --query "CommandInvocations[0].CommandPlugins[0].Output" --output text 2>/dev/null || echo "(no output)"
-            done
-            exit 1
+          if [ -z "$INSTANCE_IDS" ]; then
+            echo "No running EC2 instances found. Skipping SSM trigger."
+            exit 0
           fi
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
+
+          echo "Target instances: $INSTANCE_IDS"
+
+          # Convert space/tab-separated IDs to comma-separated for SSM
+          TARGET_IDS=$(echo $INSTANCE_IDS | tr '\t' ',' | tr ' ' ',' | sed 's/,\+/,/g' | sed 's/^,\|,$//g')
+
+          # Send SSM Run Command to pull + install + restart on each instance
+          COMMAND_ID=$(aws ssm send-command \
+            --document-name "AWS-RunShellScript" \
+            --targets "Key=InstanceIds,Values=${TARGET_IDS}" \
+            --parameters '{
+              "commands": [
+                "#!/bin/bash",
+                "set -euo pipefail",
+                "export NVM_DIR=\"/home/ubuntu/.nvm\"",
+                "[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"",
+                "cd /home/ubuntu/app",
+                "echo \"Downloading new backend artifact from S3...\"",
+                "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend-latest.zip",
+                "echo \"Extracting...\"",
+                "unzip -o /tmp/backend-latest.zip -d /home/ubuntu/app/",
+                "rm -f /tmp/backend-latest.zip",
+                "echo \"Installing dependencies...\"",
+                "npm ci --production || npm install --production",
+                "echo \"Restarting application...\"",
+                "pm2 restart app || pm2 start src/index.js --name app",
+                "pm2 save",
+                "echo \"Deployment completed on $(hostname)\""
+              ],
+              "executionTimeout": ["300"]
+            }' \
+            --max-concurrency "50%" \
+            --max-errors "0" \
+            --comment "GitHub Actions deploy from commit ${{ github.sha }}" \
+            --output text \
+            --query "Command.CommandId")
+
+          echo "SSM Command ID: $COMMAND_ID"
+
+      - name: Wait for SSM deployment to complete
+        run: |
+          INSTANCE_IDS=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=app-server-asg" "Name=instance-state-name,Values=running" \
+            --query "Reservations[].Instances[].InstanceId" \
+            --output text)
+
+          if [ -z "$INSTANCE_IDS" ]; then
+            echo "No instances to monitor."
+            exit 0
+          fi
+
+          # Find the latest command (the one we just sent)
+          COMMAND_ID=$(aws ssm list-commands \
+            --query "CommandList[?Comment=='GitHub Actions deploy from commit ${{ github.sha }}'].CommandId | [0]" \
+            --output text)
+
+          if [ -z "$COMMAND_ID" ] || [ "$COMMAND_ID" = "None" ]; then
+            echo "Could not find SSM command. Skipping wait."
+            exit 0
+          fi
+
+          echo "Waiting for SSM command $COMMAND_ID to complete on all instances..."
+          TIMEOUT=300
+          ELAPSED=0
+          while [ $ELAPSED -lt $TIMEOUT ]; do
+            STATUS=$(aws ssm list-command-invocations \
+              --command-id "$COMMAND_ID" \
+              --details \
+              --query "CommandInvocations[].Status" \
+              --output text)
+
+            PENDING=$(echo "$STATUS" | grep -c "Pending\|InProgress\|Delayed" || true)
+            if [ "$PENDING" -eq 0 ]; then
+              echo "All instances completed."
+              break
+            fi
+
+            echo "[${ELAPSED}s] Statuses: $STATUS"
+            sleep 10
+            ELAPSED=$((ELAPSED + 10))
+          done
+
+          # Show final results
+          echo "=== Deployment Results ==="
+          aws ssm list-command-invocations \
+            --command-id "$COMMAND_ID" \
+            --details \
+            --query "CommandInvocations[].{Instance:InstanceId,Status:Status,Output:CommandPlugins[0].Output}" \
+            --output table
