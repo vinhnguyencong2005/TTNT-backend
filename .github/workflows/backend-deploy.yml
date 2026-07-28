@@ -32,101 +32,86 @@ jobs:
         run: |
           aws s3 cp backend-latest.zip s3://app-backend-deployments-agy/backend-latest.zip
 
-      - name: Trigger deployment on EC2 instances via SSM
+      - name: Deploy to EC2 instances via SSM
         run: |
-          # Collect all instance IDs from the ASG (tagged Name=app-server-asg)
+          set -euo pipefail
+
+          # ── Collect running EC2 instances from the ASG ─────────────────
           INSTANCE_IDS=$(aws ec2 describe-instances \
             --filters "Name=tag:Name,Values=app-server-asg" "Name=instance-state-name,Values=running" \
             --query "Reservations[].Instances[].InstanceId" \
             --output text)
 
           if [ -z "$INSTANCE_IDS" ]; then
-            echo "No running EC2 instances found. Skipping SSM trigger."
+            echo "No running EC2 instances found. Skipping deployment."
             exit 0
           fi
 
-          echo "Target instances: $INSTANCE_IDS"
+          # Convert whitespace-separated IDs to comma-separated for SSM
+          TARGET_IDS=$(echo "$INSTANCE_IDS" | tr '\t\n' ',' | sed 's/,\{2,\}/,/g; s/^,\|,$//g')
+          echo "Target instances: $TARGET_IDS"
 
-          # Convert space/tab-separated IDs to comma-separated for SSM
-          TARGET_IDS=$(echo $INSTANCE_IDS | tr '\t' ',' | tr ' ' ',' | sed 's/,\+/,/g' | sed 's/^,\|,$//g')
+          # ── Write the SSM command script to a file (avoids JSON escaping issues) ─
+          cat > /tmp/ssm-deploy-script.sh << 'SCRIPT_EOF'
+          #!/bin/bash
+          set -euo pipefail
+          export NVM_DIR="/home/ubuntu/.nvm"
+          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+          cd /home/ubuntu/app
+          echo "[$(hostname)] Downloading new backend artifact from S3..."
+          aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend-latest.zip
+          echo "[$(hostname)] Extracting..."
+          unzip -o /tmp/backend-latest.zip -d /home/ubuntu/app/
+          rm -f /tmp/backend-latest.zip
+          echo "[$(hostname)] Installing dependencies..."
+          npm ci --production || npm install --production
+          echo "[$(hostname)] Restarting application..."
+          pm2 restart app || pm2 start src/index.js --name app
+          pm2 save
+          echo "[$(hostname)] Deployment completed!"
+          SCRIPT_EOF
 
-          # Send SSM Run Command to pull + install + restart on each instance
+          # ── Send SSM Run Command ──────────────────────────────────────
           COMMAND_ID=$(aws ssm send-command \
             --document-name "AWS-RunShellScript" \
             --targets "Key=InstanceIds,Values=${TARGET_IDS}" \
-            --parameters '{
-              "commands": [
-                "#!/bin/bash",
-                "set -euo pipefail",
-                "export NVM_DIR=\"/home/ubuntu/.nvm\"",
-                "[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"",
-                "cd /home/ubuntu/app",
-                "echo \"Downloading new backend artifact from S3...\"",
-                "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend-latest.zip",
-                "echo \"Extracting...\"",
-                "unzip -o /tmp/backend-latest.zip -d /home/ubuntu/app/",
-                "rm -f /tmp/backend-latest.zip",
-                "echo \"Installing dependencies...\"",
-                "npm ci --production || npm install --production",
-                "echo \"Restarting application...\"",
-                "pm2 restart app || pm2 start src/index.js --name app",
-                "pm2 save",
-                "echo \"Deployment completed on $(hostname)\""
-              ],
-              "executionTimeout": ["300"]
-            }' \
+            --parameters "commands=$(jq -Rs . /tmp/ssm-deploy-script.sh)" \
             --max-concurrency "50%" \
             --max-errors "0" \
-            --comment "GitHub Actions deploy from commit ${{ github.sha }}" \
-            --output text \
-            --query "Command.CommandId")
+            --output json \
+            --query "Command.CommandId" \
+            | tr -d '"')
 
+          if [ -z "$COMMAND_ID" ] || [ "$COMMAND_ID" = "null" ]; then
+            echo "ERROR: Failed to send SSM command."
+            exit 1
+          fi
           echo "SSM Command ID: $COMMAND_ID"
 
-      - name: Wait for SSM deployment to complete
-        run: |
-          INSTANCE_IDS=$(aws ec2 describe-instances \
-            --filters "Name=tag:Name,Values=app-server-asg" "Name=instance-state-name,Values=running" \
-            --query "Reservations[].Instances[].InstanceId" \
-            --output text)
-
-          if [ -z "$INSTANCE_IDS" ]; then
-            echo "No instances to monitor."
-            exit 0
-          fi
-
-          # Find the latest command (the one we just sent)
-          COMMAND_ID=$(aws ssm list-commands \
-            --query "CommandList[?Comment=='GitHub Actions deploy from commit ${{ github.sha }}'].CommandId | [0]" \
-            --output text)
-
-          if [ -z "$COMMAND_ID" ] || [ "$COMMAND_ID" = "None" ]; then
-            echo "Could not find SSM command. Skipping wait."
-            exit 0
-          fi
-
+          # ── Wait for all instances to finish ──────────────────────────
           echo "Waiting for SSM command $COMMAND_ID to complete on all instances..."
           TIMEOUT=300
           ELAPSED=0
           while [ $ELAPSED -lt $TIMEOUT ]; do
-            STATUS=$(aws ssm list-command-invocations \
+            STATUSES=$(aws ssm list-command-invocations \
               --command-id "$COMMAND_ID" \
               --details \
               --query "CommandInvocations[].Status" \
               --output text)
 
-            PENDING=$(echo "$STATUS" | grep -c "Pending\|InProgress\|Delayed" || true)
+            PENDING=$(echo "$STATUSES" | grep -ci "Pending\|InProgress\|Delayed" || true)
             if [ "$PENDING" -eq 0 ]; then
-              echo "All instances completed."
+              echo "✅ All instances completed."
               break
             fi
 
-            echo "[${ELAPSED}s] Statuses: $STATUS"
+            echo "[${ELAPSED}s] Statuses: $STATUSES"
             sleep 10
             ELAPSED=$((ELAPSED + 10))
           done
 
-          # Show final results
+          # ── Print final results ───────────────────────────────────────
+          echo ""
           echo "=== Deployment Results ==="
           aws ssm list-command-invocations \
             --command-id "$COMMAND_ID" \
