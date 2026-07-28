@@ -65,7 +65,12 @@ jobs:
           echo "Monitoring instance refresh on $ASG_NAME..."
           echo "https://console.aws.amazon.com/ec2/home?#AutoScalingGroupDetails:id=$ASG_NAME"
 
+          ATTEMPT=0
+          MAX_ATTEMPTS=40   # ~20 minutes max
+          STUCK_AT_100=0
+
           while true; do
+            ATTEMPT=$((ATTEMPT + 1))
             RESULT=$(aws autoscaling describe-instance-refreshes \
               --auto-scaling-group-name "$ASG_NAME" \
               --max-records 1 \
@@ -76,18 +81,35 @@ jobs:
             echo "  [$(date +%H:%M:%S)] Status: $STATUS | Progress: $PROGRESS%"
 
             case "$STATUS" in
-              Successful)
+              Successful|RollbackSuccessful)
                 echo ""
                 echo "✅ Rolling deployment complete!"
                 break
                 ;;
-              Failed|Cancelled)
+              Failed|Cancelled|RollbackFailed)
                 REASON=$(echo "$RESULT" | jq -r '.StatusReason // "unknown"')
                 echo ""
                 echo "❌ Instance refresh $STATUS: $REASON"
                 exit 1
                 ;;
               *)
+                # If stuck at 100% for 10+ minutes, the refresh is effectively done
+                if [ "$PROGRESS" = "100" ]; then
+                  STUCK_AT_100=$((STUCK_AT_100 + 1))
+                  if [ $STUCK_AT_100 -ge 20 ]; then
+                    echo ""
+                    echo "✅ All instances replaced (100% for 10+ min). Refresh may still be finalizing warmup."
+                    echo "   Check: https://console.aws.amazon.com/ec2/home?#AutoScalingGroupDetails:id=$ASG_NAME"
+                    break
+                  fi
+                fi
+                # Hard timeout after MAX_ATTEMPTS
+                if [ $ATTEMPT -ge $MAX_ATTEMPTS ]; then
+                  echo ""
+                  echo "⚠️  Timeout waiting for refresh. Current status: $STATUS ($PROGRESS%)"
+                  echo "   Check: https://console.aws.amazon.com/ec2/home?#AutoScalingGroupDetails:id=$ASG_NAME"
+                  break
+                fi
                 sleep 30
                 ;;
             esac

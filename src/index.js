@@ -2,10 +2,10 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const path = require('path');
+dotenv.config();   // Must be before db require — cacheService.js reads env vars at load time
 const { rateLimit } = require('express-rate-limit');
 const db = require('./db');
 const runMigration = require('./config/migrate');
-dotenv.config();
 
 const app = express();
 app.set('trust proxy', 1);
