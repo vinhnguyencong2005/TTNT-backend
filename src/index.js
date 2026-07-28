@@ -135,4 +135,3 @@ async function startServer() {
 }
 
 startServer();
-
