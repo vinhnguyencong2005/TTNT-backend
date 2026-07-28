@@ -1,9 +1,15 @@
-name: Backend Deploy via S3 & ASG Instance Refresh
+name: Backend Deploy via S3 & AWS SSM (Zero SSH / Private EC2)
 
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      seed_dynamodb:
+        description: 'Seed DynamoDB with sample data (first-time only)'
+        type: boolean
+        default: false
 
 jobs:
   deploy:
@@ -12,122 +18,40 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Create deployment package
+      - name: Create Zip Package
         run: |
-          zip -r backend.zip . \
-            -x ".git/*" \
-            -x "node_modules/*" \
-            -x ".env*" \
-            -x ".github/*" \
-            -x "uploads/*"
+          zip -r backend.zip . -x ".git/*" ".github/*" "node_modules/*" ".env" ".env.example"
 
-      - name: Configure AWS credentials
+      - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Upload package to S3
+      - name: Upload Deployment Zip to S3
         run: |
           aws s3 cp backend.zip s3://app-backend-deployments-agy/backend-latest.zip
 
-      - name: Discover ASG by tag
-        id: asg
+      - name: Trigger SSM Run Command on Private EC2 Instances
         run: |
-          ASG_NAME=$(aws autoscaling describe-auto-scaling-groups \
-            --query "AutoScalingGroups[?Tags[?Key=='Name' && Value=='app-server-asg']].AutoScalingGroupName | [0]" \
-            --output text)
-          if [ -z "$ASG_NAME" ] || [ "$ASG_NAME" = "None" ]; then
-            echo "ERROR: Could not find ASG with tag Name=app-server-asg"
-            exit 1
-          fi
-          echo "Found ASG: $ASG_NAME"
-          echo "asg_name=$ASG_NAME" >> $GITHUB_OUTPUT
-
-      - name: Run database migration on one running instance
-        run: |
-          INSTANCE_ID=$(aws autoscaling describe-auto-scaling-groups \
-            --auto-scaling-group-names "${{ steps.asg.outputs.asg_name }}" \
-            --query "AutoScalingGroups[0].Instances[?LifecycleState=='InService'].InstanceId | [0]" \
-            --output text)
-
-          if [ -z "$INSTANCE_ID" ] || [ "$INSTANCE_ID" = "None" ]; then
-            echo "No running instances found — skipping migration (first deploy?)"
-            exit 0
-          fi
-
-          echo "Running migration on instance: $INSTANCE_ID"
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "$INSTANCE_ID" \
+          aws ssm send-command \
+            --targets "Key=tag:Name,Values=app-server-asg" \
             --document-name "AWS-RunShellScript" \
-            --comment "Pre-deploy database migration" \
+            --comment "Deploy backend from S3 — commit ${{ github.sha }}" \
             --parameters 'commands=[
-              "sudo -u ubuntu bash -c \"export NVM_DIR=/home/ubuntu/.nvm && [ -s \$NVM_DIR/nvm.sh ] && . \$NVM_DIR/nvm.sh && cd /home/ubuntu/app && node src/config/migrate.js\"" 
-            ]' \
-            --query "Command.CommandId" --output text)
+              "mkdir -p /home/ubuntu/app",
+              "aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip",
+              "unzip -o /tmp/backend.zip -d /home/ubuntu/app",
+              "cd /home/ubuntu/app",
+              "chown -R ubuntu:ubuntu /home/ubuntu/app",
+              "sudo -u ubuntu bash -c \"export PATH=$PATH:/home/ubuntu/.nvm/versions/node/$(ls /home/ubuntu/.nvm/versions/node 2>/dev/null | tail -n1)/bin:/usr/local/bin:/usr/bin; cd /home/ubuntu/app && npm ci --production && pm2 restart app || pm2 start src/index.js --name app\"",
+              "sudo -u ubuntu bash -c \"export PATH=$PATH:/home/ubuntu/.nvm/versions/node/$(ls /home/ubuntu/.nvm/versions/node 2>/dev/null | tail -n1)/bin:/usr/local/bin:/usr/bin; pm2 save\"",
+              "rm -f /tmp/backend.zip"
+            ]'
 
-          echo "SSM Command ID: $COMMAND_ID"
-          echo "Waiting for migration to complete..."
-
-          # Poll until done
-          while true; do
-            STATUS=$(aws ssm list-command-invocations \
-              --command-id "$COMMAND_ID" \
-              --instance-id "$INSTANCE_ID" \
-              --query "CommandInvocations[0].Status" --output text)
-            echo "  Migration status: $STATUS"
-            case "$STATUS" in
-              Success) break ;;
-              Failed|TimedOut|Cancelled)
-                echo "Migration failed!"
-                exit 1
-                ;;
-              *) sleep 5 ;;
-            esac
-          done
-          echo "Migration completed successfully."
-
-      - name: Trigger ASG Instance Refresh (rolling update)
+      - name: Seed DynamoDB tables
+        if: github.event.inputs.seed_dynamodb == 'true'
         run: |
-          aws autoscaling start-instance-refresh \
-            --auto-scaling-group-name "${{ steps.asg.outputs.asg_name }}" \
-            --preferences '{
-              "MinHealthyPercentage": 50,
-              "InstanceWarmup": 120,
-              "SkipMatching": true
-            }' \
-            --strategy "Rolling"
-
-      - name: Wait for instance refresh to complete
-        run: |
-          ASG_NAME="${{ steps.asg.outputs.asg_name }}"
-          echo "Waiting for instance refresh on $ASG_NAME..."
-          while true; do
-            REFRESH=$(aws autoscaling describe-instance-refreshes \
-              --auto-scaling-group-name "$ASG_NAME" \
-              --max-records 1 \
-              --query "InstanceRefreshes[0]")
-            STATUS=$(echo "$REFRESH" | jq -r '.Status // "Unknown"')
-            echo "Refresh status: $STATUS"
-
-            case "$STATUS" in
-              Successful)
-                echo "✅ Deployment completed successfully!"
-                break
-                ;;
-              Failed|Cancelled)
-                echo "❌ Deployment failed. Reason:"
-                echo "$REFRESH" | jq '.StatusReason // "No reason provided"'
-                exit 1
-                ;;
-              Pending|InProgress)
-                echo "  Still in progress, waiting 20s..."
-                sleep 20
-                ;;
-              *)
-                echo "  Unknown status, waiting 20s..."
-                sleep 20
-                ;;
-            esac
-          done
+          chmod +x src/config/seed_sample_data.sh
+          ./src/config/seed_sample_data.sh AWS
