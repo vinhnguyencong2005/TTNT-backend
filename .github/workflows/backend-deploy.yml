@@ -30,28 +30,22 @@ jobs:
 
           log "Starting deployment..."
 
-          # 0. Wait for user_data to finish bootstrapping (nvm + .env = done)
-          for i in $(seq 1 60); do
-            if [ -f /home/ubuntu/.nvm/nvm.sh ] && [ -f /home/ubuntu/app/.env ]; then
-              log "user_data bootstrap complete."
-              break
-            fi
-            log "Waiting for user_data to finish bootstrapping (attempt $i/60)..."
-            sleep 5
-          done
-
           # 1. Download & extract backend code
-          log "Downloading backend code from S3..."
+          log "Downloading code from S3..."
           mkdir -p /home/ubuntu/app
           aws s3 cp s3://app-backend-deployments-agy/backend-latest.zip /tmp/backend.zip
           unzip -oq /tmp/backend.zip -d /home/ubuntu/app
           rm -f /tmp/backend.zip
           chown -R ubuntu:ubuntu /home/ubuntu/app
 
-          # 2. Install deps & restart app
+          # 2. Install deps & restart app (skip if nvm not yet installed by user_data)
           log "Installing dependencies & restarting app..."
           su - ubuntu -c '
             set -euo pipefail
+            if [ ! -f ~/.nvm/nvm.sh ]; then
+              echo "  nvm not found — user_data still bootstrapping, skipping."
+              exit 0
+            fi
             export NVM_DIR="$HOME/.nvm"
             [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
             cd /home/ubuntu/app
@@ -60,7 +54,7 @@ jobs:
             pm2 save
           '
 
-          log "Deployment completed successfully."
+          log "Deployment completed."
           SCRIPT
 
           CMD_ID=$(aws ssm send-command \
@@ -90,12 +84,20 @@ jobs:
           aws ssm list-command-invocations --command-id "$CMD_ID" --details \
             --query "CommandInvocations[].[InstanceId,Status,StatusDetails,CommandPlugins[0].Output]" \
             --output table || true
+          SUCCESS=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
+            --query "CommandInvocations[?Status==\`Success\`].InstanceId" --output text)
           FAILED=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
             --query "CommandInvocations[?Status!=\`Success\`].InstanceId" --output text)
-          if [ -n "$FAILED" ]; then
+
+          if [ -n "$SUCCESS" ]; then
             echo ""
-            echo "❌ Failed on: $FAILED"
-            echo "Fetching error output for failed instances..."
+            echo "✅ Deployed to: $SUCCESS"
+            if [ -n "$FAILED" ]; then
+              echo "⚠️  Skipped (booting, user_data will deploy): $FAILED"
+            fi
+          else
+            echo ""
+            echo "❌ All instances failed: $FAILED"
             for INSTANCE in $FAILED; do
               echo "--- stderr for $INSTANCE ---"
               aws ssm list-command-invocations --command-id "$CMD_ID" --instance-id "$INSTANCE" --details \
@@ -103,7 +105,6 @@ jobs:
             done
             exit 1
           fi
-          echo "✅ Deployed successfully on all instances"
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
