@@ -5,11 +5,6 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      seed_dynamodb:
-        description: 'Seed DynamoDB with sample data (first-time only)'
-        type: boolean
-        default: false
 
 jobs:
   deploy:
@@ -127,9 +122,3 @@ jobs:
                 ;;
             esac
           done
-
-      - name: Seed DynamoDB tables
-        if: github.event.inputs.seed_dynamodb == 'true'
-        run: |
-          chmod +x src/config/seed_sample_data.sh
-          ./src/config/seed_sample_data.sh AWS
