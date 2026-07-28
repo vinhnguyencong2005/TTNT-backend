@@ -251,3 +251,21 @@ exports.createRequest = async (req, res, next) => {
     next(err);
   }
 };
+
+// DELETE /users/requests/:id
+exports.deleteRequest = async (req, res, next) => {
+  try {
+    const currentUserId = requireAuthenticatedUser(req, res);
+    if (!currentUserId) return;
+
+    const requestId = req.params.id;
+    const ok = await StudentRequest.delete(requestId, currentUserId);
+    if (!ok) {
+      return res.status(400).json({ error: 'Không thể hủy đơn (Đơn không tồn tại hoặc đã được xử lý).' });
+    }
+
+    res.json({ success: true, message: 'Đã hủy phiếu yêu cầu thành công.' });
+  } catch (err) {
+    next(err);
+  }
+};

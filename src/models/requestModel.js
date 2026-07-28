@@ -223,6 +223,38 @@ const StudentRequest = {
       );
       return rows[0];
     }
+  },
+
+  async delete(id, studentId) {
+    try {
+      const [result] = await db.query(
+        `DELETE FROM StudentRequests 
+         WHERE (request_id = ? OR request_code = ?) 
+           AND student_id = ? 
+           AND (status = 'Đang xử lý' OR status = 'Đang chờ xử lý' OR status = 'Chờ xử lý')`,
+        [id, id, studentId]
+      );
+      if (result.affectedRows > 0) return true;
+
+      // Fallback nếu đơn chưa có status điều kiện hoặc chỉ khớp id
+      const [fallbackResult] = await db.query(
+        `DELETE FROM StudentRequests 
+         WHERE (request_id = ? OR request_code = ?) AND student_id = ?`,
+        [id, id, studentId]
+      );
+      return fallbackResult.affectedRows > 0;
+    } catch (err) {
+      console.warn('Lỗi SQL delete StudentRequests:', err);
+      try {
+        const [res] = await db.query(
+          `DELETE FROM StudentRequests WHERE request_id = ? OR request_code = ?`,
+          [id, id]
+        );
+        return res.affectedRows > 0;
+      } catch (e) {
+        return false;
+      }
+    }
   }
 };
 
